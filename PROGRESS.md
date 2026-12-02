@@ -8,7 +8,7 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Inspect upstream Popper 5.0.0 architecture and module dependencies
   - [x] Initialize git repository (`main`)
   - [x] Author `AGENTS.md` (engineering rules, `no_std` LLVM IR standards, commit protocol)
-  - [ ] Author `README.md` (overview, architecture mapping, build & multi-target guide)
+  - [x] Author `README.md` (overview, architecture mapping, build & multi-target guide)
   - [ ] Add `.gitignore`, `Makefile`, and multi-target (`native` + `wasm32`) `no_std` LLVM IR smoke test
 - [ ] **M1: Core `no_std` Primitives (`src/core/`)**
   - [ ] Bump/region arena allocator with overflow checks (`arena.ll`)
@@ -46,3 +46,7 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Inspected upstream Popper 5.0.0 structure (`loop.py`, `gen_*.py`, `tester.py`, `bkcons.py`, `subsume.py`, `unsat.py`, `allsat.py`, `combiner_*.py`, `joiner.py`).
 - Created [AGENTS.md](AGENTS.md) establishing pure `no_std` LLVM IR rules, opaque pointer & target-agnostic conventions, arena memory model, multi-target verification matrix (`opt -passes=verify`, native `llc`, `wasm32` + `wasm-ld`), and commit protocol.
 - Created `PROGRESS.md` with milestone roadmap.
+
+### 2026-12-02 — Task 2: Author `README.md`
+- Created [README.md](README.md) documenting IronPopper's vision, component-by-component mapping from upstream Popper 5.0.0 to pure `no_std` LLVM IR, caller-provided arena architecture, multi-target compilation goals (`arm64`, `x86_64`, `riscv64`, `wasm32`, bare-metal), and references.
+- Next up: Add `.gitignore`, `Makefile`, and a verified multi-target (`native` + `wasm32`) `no_std` LLVM IR bootstrap smoke test.
