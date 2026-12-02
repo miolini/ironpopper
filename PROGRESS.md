@@ -1,0 +1,48 @@
+# IronPopper Progress Log
+
+Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Logic Programming via Learning From Failures) to pure, `no_std` LLVM IR (`.ll`) capable of running everywhere.
+
+## Milestone Roadmap
+
+- [ ] **M0: Project Bootstrap & Architecture**
+  - [x] Inspect upstream Popper 5.0.0 architecture and module dependencies
+  - [x] Initialize git repository (`main`)
+  - [x] Author `AGENTS.md` (engineering rules, `no_std` LLVM IR standards, commit protocol)
+  - [ ] Author `README.md` (overview, architecture mapping, build & multi-target guide)
+  - [ ] Add `.gitignore`, `Makefile`, and multi-target (`native` + `wasm32`) `no_std` LLVM IR smoke test
+- [ ] **M1: Core `no_std` Primitives (`src/core/`)**
+  - [ ] Bump/region arena allocator with overflow checks (`arena.ll`)
+  - [ ] Byte slices, integer formatting, & string interner (`slice.ll`, `intern.ll`)
+  - [ ] Dense bitset with `@llvm.ctpop` / `@llvm.cttz` (`bitset.ll`)
+  - [ ] Open-addressed hash table & canonical program hashing (`hash.ll`)
+- [ ] **M2: Prolog-Subset Parser & KB (`src/parser/`, `src/kb/`)**
+  - [ ] Lexer for atoms, variables, numbers, punctuation, comments
+  - [ ] Parser for `exs.pl` (`pos/1`, `neg/1`), `bk.pl` (facts/rules), `bias.pl` (`head_pred`, `body_pred`, `type`, `direction`, `max_vars`, `max_body`, `max_rules`, `enable_recursion`)
+  - [ ] Indexed Knowledge Base representation (predicate tables & argument indices)
+- [ ] **M3: `no_std` Logic Evaluator / Tester (`src/tester/`)**
+  - [ ] Substitution & unification engine over dense `i32` term IDs
+  - [ ] Bounded SLD / Datalog rule evaluator with direction & type awareness
+  - [ ] Example coverage testing (positive/negative bitsets, noiseless & noisy MDL metrics)
+- [ ] **M4: Hypothesis Generator & Failure Constraints (`src/gen/`, `src/bkcons/`, `src/prune/`)**
+  - [ ] BK constraint discovery (`bkcons.ll`)
+  - [ ] Self-contained `no_std` CDCL SAT / CSP hypothesis generator (`gen_norec.ll`)
+  - [ ] Failure constraint synthesis (`SPECIALISATION`, `GENERALISATION`, `UNSAT`, `BANISH`)
+  - [ ] Subsumption & core finders (`subsume.ll`, `unsat.ll`, `allsat.ll`)
+- [ ] **M5: Combiner, Joiner & Main LFF Loop (`src/combiner/`, `src/loop/`)**
+  - [ ] Noiseless minimal-size set-cover combiner (`combiner_size.ll`)
+  - [ ] Noisy MDL combiner (`combiner_mdl.ll`)
+  - [ ] Main Learning-From-Failures loop & C-ABI (`@ip_solve`)
+- [ ] **M6: Multi-Target Hosts & End-to-End Benchmarks (`hosts/`, `tests/`)**
+  - [ ] End-to-end `grandparent` and classic Popper benchmarks
+  - [ ] Recursive hypotheses (`gen_rec.ll`) & predicate invention (`gen_pi.ll`)
+  - [ ] Verified builds on Native (`arm64`/`x86_64`), WebAssembly (`wasm32`), and bare-metal (`riscv32`/`thumbv7em`)
+
+---
+
+## Task Log
+
+### 2026-12-02 — Task 1: Project Initialization & `AGENTS.md`
+- Initialized git repository on `main`.
+- Inspected upstream Popper 5.0.0 structure (`loop.py`, `gen_*.py`, `tester.py`, `bkcons.py`, `subsume.py`, `unsat.py`, `allsat.py`, `combiner_*.py`, `joiner.py`).
+- Created [AGENTS.md](AGENTS.md) establishing pure `no_std` LLVM IR rules, opaque pointer & target-agnostic conventions, arena memory model, multi-target verification matrix (`opt -passes=verify`, native `llc`, `wasm32` + `wasm-ld`), and commit protocol.
+- Created `PROGRESS.md` with milestone roadmap.
