@@ -15,10 +15,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Byte slices, integer formatting, & string interner (`hash.ll`)
   - [x] Dense bitset with `@llvm.ctpop` / `@llvm.cttz` (`bitset.ll`)
   - [x] Open-addressed hash table & FNV-1a / SplitMix64 hashing (`hash.ll`)
-- [ ] **M2: Prolog-Subset Parser & KB (`src/parser/`, `src/kb/`)**
-  - [ ] Lexer for atoms, variables, numbers, punctuation, comments
-  - [ ] Parser for `exs.pl` (`pos/1`, `neg/1`), `bk.pl` (facts/rules), `bias.pl` (`head_pred`, `body_pred`, `type`, `direction`, `max_vars`, `max_body`, `max_rules`, `enable_recursion`)
-  - [ ] Indexed Knowledge Base representation (predicate tables & argument indices)
+- [x] **M2: Prolog-Subset Parser & KB (`src/parser/`, `src/kb/`)**
+  - [x] Lexer for atoms, variables, numbers, quoted atoms, lists, punctuation, comments
+  - [x] Parser for `exs.pl` (`pos/1`, `neg/1`), `bk.pl` (facts), `bias.pl` (`head_pred`, `body_pred`, `type`, `direction`, `max_vars`, `max_body`, `max_clauses`, `max_rules`, `enable_recursion`, `enable_pi`)
+  - [x] Indexed Knowledge Base representation (full-tuple, arg0, and arg1 chained hash indices)
 - [ ] **M3: `no_std` Logic Evaluator / Tester (`src/tester/`)**
   - [ ] Substitution & unification engine over dense `i32` term IDs
   - [ ] Bounded SLD / Datalog rule evaluator with direction & type awareness
@@ -62,3 +62,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/core/hash.ll`: FNV-1a 64-bit hash, SplitMix64 mixer, byte-slice equality, and auto-growing arena-backed `%IpInterner` mapping byte slices to dense `i32` IDs.
 - Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 5,537 bytes), and `tests/unit/test_core.c` PASS.
 - Next up: M2 — Prolog-subset parser (`src/parser/parser.ll`) and indexed Knowledge Base (`src/kb/kb.ll`).
+
+### 2026-12-03 — Task 5: Indexed KB & Prolog-Subset Parser (`src/kb/kb.ll`, `src/parser/parser.ll`)
+- Implemented `src/kb/kb.ll`: `%IpKB` and `%IpPredInfo` with symbol/predicate/type interners, auto-growing ground fact tables, positive/negative example arrays, and $O(1)$ full-tuple, `arg0`, and `arg1` chained hash indices.
+- Implemented `src/parser/parser.ll`: zero-copy lexer & recursive-descent parser for `bias.pl`, `bk.pl`, and `exs.pl` supporting `%`/`/* */` comments, quoted atoms, numbers, balanced list terms, types, directions, and bias options.
+- Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 21,793 bytes), and `tests/unit/test_parser_kb.c` PASS.
+- Next up: M3 — `no_std` Datalog / bounded SLD evaluator & example coverage tester (`src/tester/tester.ll`).

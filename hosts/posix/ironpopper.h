@@ -75,4 +75,67 @@ const uint8_t *ip_interner_str_ptr(const IpInterner *interner, int32_t id);
 uint64_t       ip_interner_str_len(const IpInterner *interner, int32_t id);
 int32_t        ip_interner_count(const IpInterner *interner);
 
+/* Knowledge Base & Parser API (src/kb/kb.ll, src/parser/parser.ll) */
+typedef struct {
+    int32_t  pred_id;
+    int32_t  arity;
+    int32_t  is_head;
+    int32_t  is_body;
+    int32_t  has_types;
+    int32_t  has_dirs;
+    int32_t  arg_types[8];
+    int32_t  arg_dirs[8];
+    int32_t  fact_count;
+    int32_t  fact_cap;
+    int32_t *facts;
+    int32_t *full_buckets;
+    int32_t *full_next;
+    int32_t  full_bcap;
+    int32_t  arg0_bcap;
+    int32_t *arg0_buckets;
+    int32_t *arg0_next;
+    int32_t *arg1_buckets;
+    int32_t *arg1_next;
+    int32_t  arg1_bcap;
+    int32_t  pad;
+} IpPredInfo;
+
+typedef struct {
+    IpArena    *arena;
+    IpInterner  sym_interner;
+    IpInterner  pred_interner;
+    IpInterner  type_interner;
+    IpPredInfo *preds;
+    int32_t     num_preds;
+    int32_t     preds_cap;
+    int32_t     head_pred_id;
+    int32_t     head_arity;
+    int32_t    *pos_args;
+    int32_t     num_pos;
+    int32_t     pos_cap;
+    int32_t    *neg_args;
+    int32_t     num_neg;
+    int32_t     neg_cap;
+    int32_t     max_vars;
+    int32_t     max_body;
+    int32_t     max_clauses;
+    int32_t     enable_recursion;
+    int32_t     enable_pi;
+    int32_t     pad;
+} IpKB;
+
+int32_t     ip_kb_init(IpKB *kb, IpArena *arena);
+int32_t     ip_kb_get_or_add_pred(IpKB *kb, const uint8_t *name, uint64_t len, int32_t arity);
+IpPredInfo *ip_kb_pred_info(IpKB *kb, int32_t pred_id);
+int32_t     ip_kb_add_fact(IpKB *kb, int32_t pred_id, const int32_t *args);
+int32_t     ip_kb_add_example(IpKB *kb, bool is_pos, int32_t pred_id, const int32_t *args);
+int32_t     ip_kb_build_indices(IpKB *kb);
+bool        ip_kb_has_fact(IpKB *kb, int32_t pred_id, const int32_t *args);
+int32_t     ip_kb_arg0_bucket(IpKB *kb, int32_t pred_id, int32_t arg0_sym);
+int32_t     ip_kb_arg1_bucket(IpKB *kb, int32_t pred_id, int32_t arg1_sym);
+
+int32_t     ip_parse_bias(IpKB *kb, const uint8_t *buf, uint64_t len);
+int32_t     ip_parse_bk(IpKB *kb, const uint8_t *buf, uint64_t len);
+int32_t     ip_parse_exs(IpKB *kb, const uint8_t *buf, uint64_t len);
+
 #endif /* IRONPOPPER_H */
