@@ -1,0 +1,17 @@
+# Build artifacts
+build/
+*.bc
+*.o
+*.s
+*.wasm
+*.out
+*.dSYM/
+
+# OS & editor junk
+.DS_Store
+*.swp
+*~
+
+# Local benchmark scratch
+benchmarks/upstream/
+benchmarks/results.json

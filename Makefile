@@ -1,0 +1,92 @@
+# IronPopper — Pure no_std LLVM IR Multi-Target Build System
+
+LLVM_BIN ?= /opt/homebrew/opt/llvm/bin
+LLVM_AS   := $(LLVM_BIN)/llvm-as
+LLVM_LINK := $(LLVM_BIN)/llvm-link
+OPT       := $(LLVM_BIN)/opt
+LLC       := $(LLVM_BIN)/llc
+WASM_LD   ?= wasm-ld
+CC        ?= clang
+
+BUILD_DIR := build
+CORE_DIR  := $(BUILD_DIR)/core
+TEST_DIR  := $(BUILD_DIR)/tests
+
+# Discover all pure no_std LLVM IR modules under src/
+CORE_LL := $(sort $(shell find src -name '*.ll' 2>/dev/null))
+CORE_BC := $(patsubst src/%.ll,$(CORE_DIR)/%.bc,$(CORE_LL))
+
+LINKED_BC   := $(BUILD_DIR)/ironpopper_core.bc
+OPT_BC      := $(BUILD_DIR)/ironpopper_core.opt.bc
+NATIVE_OBJ  := $(BUILD_DIR)/ironpopper_core.native.o
+WASM_OBJ    := $(BUILD_DIR)/ironpopper_core.wasm32.o
+WASM_BIN    := $(BUILD_DIR)/ironpopper_core.wasm
+CLI_BIN     := $(BUILD_DIR)/ironpopper
+
+OPT_LEVEL ?= -O2
+
+.PHONY: all verify native wasm cli test clean
+
+all: verify native wasm
+
+# Assemble each .ll module and verify individually
+$(CORE_DIR)/%.bc: src/%.ll
+	@mkdir -p $(dir $@)
+	$(LLVM_AS) $< -o $@
+	$(OPT) -passes=verify -disable-output $@
+
+# Link all core modules into a single target-agnostic bitcode bundle
+$(LINKED_BC): $(CORE_BC)
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_LINK) $(CORE_BC) -o $@
+	$(OPT) -passes=verify -disable-output $@
+
+# Optimize linked bitcode
+$(OPT_BC): $(LINKED_BC)
+	$(OPT) $(OPT_LEVEL) $< -o $@
+	$(OPT) -passes=verify -disable-output $@
+
+verify: $(LINKED_BC)
+	@echo "[OK] All $(words $(CORE_LL)) LLVM IR modules verified."
+
+# Compile to host native object file
+$(NATIVE_OBJ): $(OPT_BC)
+	$(LLC) $(OPT_LEVEL) -filetype=obj $< -o $@
+
+native: $(NATIVE_OBJ)
+	@echo "[OK] Compiled native object: $(NATIVE_OBJ)"
+
+# Compile to wasm32-unknown-unknown and link with zero external imports (proves no_std)
+$(WASM_OBJ): $(OPT_BC)
+	$(LLC) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown -filetype=obj $< -o $@
+
+$(WASM_BIN): $(WASM_OBJ)
+	$(WASM_LD) --no-entry --export-dynamic --allow-undefined-file=/dev/null $< -o $@
+	@echo "[OK] Linked zero-import no_std WASM binary: $(WASM_BIN) ($$(wc -c < $(WASM_BIN) | tr -d ' ') bytes)"
+
+wasm: $(WASM_BIN)
+
+# Build POSIX CLI host (once hosts/posix/ironpopper.c exists)
+$(CLI_BIN): $(NATIVE_OBJ) hosts/posix/ironpopper.c
+	$(CC) $(OPT_LEVEL) -Wall -Wextra -Ihosts/posix hosts/posix/ironpopper.c $(NATIVE_OBJ) -o $@
+	@echo "[OK] Built native CLI: $(CLI_BIN)"
+
+cli: $(CLI_BIN)
+
+# Unit test runner
+UNIT_TESTS := $(sort $(wildcard tests/unit/test_*.c))
+UNIT_BINS  := $(patsubst tests/unit/%.c,$(TEST_DIR)/%,$(UNIT_TESTS))
+
+$(TEST_DIR)/%: tests/unit/%.c $(NATIVE_OBJ)
+	@mkdir -p $(TEST_DIR)
+	$(CC) -O1 -g -Wall -Wextra -Ihosts/posix $< $(NATIVE_OBJ) -o $@
+
+test: verify wasm $(UNIT_BINS)
+	@for bin in $(UNIT_BINS); do \
+		echo "=== Running $$bin ==="; \
+		$$bin || exit 1; \
+	done
+	@echo "[OK] All unit tests passed."
+
+clean:
+	rm -rf $(BUILD_DIR)

@@ -4,14 +4,14 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 
 ## Milestone Roadmap
 
-- [ ] **M0: Project Bootstrap & Architecture**
+- [x] **M0: Project Bootstrap & Architecture**
   - [x] Inspect upstream Popper 5.0.0 architecture and module dependencies
   - [x] Initialize git repository (`main`)
   - [x] Author `AGENTS.md` (engineering rules, `no_std` LLVM IR standards, commit protocol)
   - [x] Author `README.md` (overview, architecture mapping, build & multi-target guide)
-  - [ ] Add `.gitignore`, `Makefile`, and multi-target (`native` + `wasm32`) `no_std` LLVM IR smoke test
+  - [x] Add `.gitignore`, `Makefile`, and multi-target (`native` + `wasm32`) `no_std` LLVM IR smoke test
 - [ ] **M1: Core `no_std` Primitives (`src/core/`)**
-  - [ ] Bump/region arena allocator with overflow checks (`arena.ll`)
+  - [x] Bump/region arena allocator with overflow checks (`arena.ll`)
   - [ ] Byte slices, integer formatting, & string interner (`slice.ll`, `intern.ll`)
   - [ ] Dense bitset with `@llvm.ctpop` / `@llvm.cttz` (`bitset.ll`)
   - [ ] Open-addressed hash table & canonical program hashing (`hash.ll`)
@@ -50,3 +50,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 ### 2026-12-02 — Task 2: Author `README.md`
 - Created [README.md](README.md) documenting IronPopper's vision, component-by-component mapping from upstream Popper 5.0.0 to pure `no_std` LLVM IR, caller-provided arena architecture, multi-target compilation goals (`arm64`, `x86_64`, `riscv64`, `wasm32`, bare-metal), and references.
 - Next up: Add `.gitignore`, `Makefile`, and a verified multi-target (`native` + `wasm32`) `no_std` LLVM IR bootstrap smoke test.
+
+### 2026-12-03 — Task 3: Bootstrap Build System, ABI Spec & `src/core/arena.ll`
+- Added `.gitignore`, `Makefile` (`verify`, `native`, `wasm`, `cli`, `test`), `docs/abi.md`, and `hosts/posix/ironpopper.h`.
+- Implemented `src/core/arena.ll` (pure `no_std` bump/region allocator with `@llvm.uadd.with.overflow.i64`, alignment validation, `calloc`, `save`/`restore`).
+- Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 967 bytes), and `tests/unit/test_arena.c` PASS.
+- Next up: Implement `src/core/bitset.ll` and `src/core/hash.ll` (string interner & open-addressed hash table).
