@@ -10,11 +10,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Author `AGENTS.md` (engineering rules, `no_std` LLVM IR standards, commit protocol)
   - [x] Author `README.md` (overview, architecture mapping, build & multi-target guide)
   - [x] Add `.gitignore`, `Makefile`, and multi-target (`native` + `wasm32`) `no_std` LLVM IR smoke test
-- [ ] **M1: Core `no_std` Primitives (`src/core/`)**
+- [x] **M1: Core `no_std` Primitives (`src/core/`)**
   - [x] Bump/region arena allocator with overflow checks (`arena.ll`)
-  - [ ] Byte slices, integer formatting, & string interner (`slice.ll`, `intern.ll`)
-  - [ ] Dense bitset with `@llvm.ctpop` / `@llvm.cttz` (`bitset.ll`)
-  - [ ] Open-addressed hash table & canonical program hashing (`hash.ll`)
+  - [x] Byte slices, integer formatting, & string interner (`hash.ll`)
+  - [x] Dense bitset with `@llvm.ctpop` / `@llvm.cttz` (`bitset.ll`)
+  - [x] Open-addressed hash table & FNV-1a / SplitMix64 hashing (`hash.ll`)
 - [ ] **M2: Prolog-Subset Parser & KB (`src/parser/`, `src/kb/`)**
   - [ ] Lexer for atoms, variables, numbers, punctuation, comments
   - [ ] Parser for `exs.pl` (`pos/1`, `neg/1`), `bk.pl` (facts/rules), `bias.pl` (`head_pred`, `body_pred`, `type`, `direction`, `max_vars`, `max_body`, `max_rules`, `enable_recursion`)
@@ -56,3 +56,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/core/arena.ll` (pure `no_std` bump/region allocator with `@llvm.uadd.with.overflow.i64`, alignment validation, `calloc`, `save`/`restore`).
 - Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 967 bytes), and `tests/unit/test_arena.c` PASS.
 - Next up: Implement `src/core/bitset.ll` and `src/core/hash.ll` (string interner & open-addressed hash table).
+
+### 2026-12-03 — Task 4: Core Bitset & Hash/Interner (`src/core/bitset.ll`, `src/core/hash.ll`)
+- Implemented `src/core/bitset.ll`: dense 64-bit word bitset using `@llvm.ctpop.i64` and `@llvm.cttz.i64` (`alloc`, `clear`, `fill`, `copy`, `set`, `reset`, `get`, `or`, `and`, `andnot`, `popcount`, `popcount_and`, `popcount_andnot`, `is_empty`, `equals`, `is_subset`, `intersects`, `next_set`, `hash`).
+- Implemented `src/core/hash.ll`: FNV-1a 64-bit hash, SplitMix64 mixer, byte-slice equality, and auto-growing arena-backed `%IpInterner` mapping byte slices to dense `i32` IDs.
+- Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 5,537 bytes), and `tests/unit/test_core.c` PASS.
+- Next up: M2 — Prolog-subset parser (`src/parser/parser.ll`) and indexed Knowledge Base (`src/kb/kb.ll`).
