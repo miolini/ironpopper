@@ -523,6 +523,7 @@ define internal i32 @parse_ground_atom(ptr %kb, ptr %lex, ptr %out_pid, ptr %out
 entry:
   %pred_sl = alloca %IpSlice, align 8
   %arg_sl = alloca %IpSlice, align 8
+  %nbuf = alloca [4096 x i8], align 1
   %ok_p = call i1 @lex_read_term(ptr %lex, ptr %pred_sl)
   br i1 %ok_p, label %check.lp, label %fail
 
@@ -559,7 +560,61 @@ intern.arg:
   %aptr = load ptr, ptr %ap, align 8
   %alen = load i64, ptr %al, align 8
   %p_sym = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
-  %sid = call i32 @ip_interner_intern(ptr %p_sym, ptr %aptr, i64 %alen)
+  %can_norm0 = icmp ugt i64 %alen, 2
+  %can_norm1 = icmp ule i64 %alen, 4096
+  %can_norm = and i1 %can_norm0, %can_norm1
+  br i1 %can_norm, label %chk.list.norm, label %intern.raw
+
+chk.list.norm:
+  %fc0 = load i8, ptr %aptr, align 1
+  %is_lb_n = icmp eq i8 %fc0, 91 ; '['
+  br i1 %is_lb_n, label %norm.list, label %intern.raw
+
+norm.list:
+  br label %nl.loop
+
+nl.loop:
+  %ni = phi i64 [ 0, %norm.list ], [ %ni.next, %nl.step ]
+  %no = phi i64 [ 0, %norm.list ], [ %no.next, %nl.step ]
+  %nmore = icmp ult i64 %ni, %alen
+  br i1 %nmore, label %nl.chk, label %nl.done
+
+nl.chk:
+  %np = getelementptr inbounds i8, ptr %aptr, i64 %ni
+  %nc = load i8, ptr %np, align 1
+  %ws1 = icmp eq i8 %nc, 32
+  %ws2 = icmp eq i8 %nc, 9
+  %ws3 = icmp eq i8 %nc, 10
+  %ws4 = icmp eq i8 %nc, 13
+  %w12 = or i1 %ws1, %ws2
+  %w34 = or i1 %ws3, %ws4
+  %is_ws = or i1 %w12, %w34
+  br i1 %is_ws, label %nl.skip, label %nl.copy
+
+nl.copy:
+  %nd = getelementptr inbounds [4096 x i8], ptr %nbuf, i64 0, i64 %no
+  store i8 %nc, ptr %nd, align 1
+  %no1 = add i64 %no, 1
+  br label %nl.step
+
+nl.skip:
+  br label %nl.step
+
+nl.step:
+  %no.next = phi i64 [ %no1, %nl.copy ], [ %no, %nl.skip ]
+  %ni.next = add i64 %ni, 1
+  br label %nl.loop
+
+nl.done:
+  %sid_norm = call i32 @ip_interner_intern(ptr %p_sym, ptr %nbuf, i64 %no)
+  br label %intern.done
+
+intern.raw:
+  %sid_raw = call i32 @ip_interner_intern(ptr %p_sym, ptr %aptr, i64 %alen)
+  br label %intern.done
+
+intern.done:
+  %sid = phi i32 [ %sid_norm, %nl.done ], [ %sid_raw, %intern.raw ]
   %bad_s = icmp slt i32 %sid, 0
   br i1 %bad_s, label %fail, label %store.arg
 

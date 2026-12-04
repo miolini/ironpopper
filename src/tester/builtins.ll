@@ -68,7 +68,14 @@ declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture reado
 @.b.my_append = private unnamed_addr constant [9 x i8] c"my_append"
 @.b.append_   = private unnamed_addr constant [7 x i8] c"append_"
 @.b.add       = private unnamed_addr constant [3 x i8] c"add"
+@.b.move_up   = private unnamed_addr constant [7 x i8] c"move_up"
+@.b.move_down = private unnamed_addr constant [9 x i8] c"move_down"
+@.b.move_right = private unnamed_addr constant [10 x i8] c"move_right"
+@.b.move_left = private unnamed_addr constant [9 x i8] c"move_left"
+@.b.lt        = private unnamed_addr constant [2 x i8] c"lt"
 @.b.empty_lst = private unnamed_addr constant [2 x i8] c"[]"
+@.b.zero_s    = private unnamed_addr constant [1 x i8] c"0"
+@.b.one_s     = private unnamed_addr constant [1 x i8] c"1"
 
 ; Identify builtin kind for predicate %pred_id (only when fact_count == 0).
 define i32 @ip_builtin_kind(ptr %kb, i32 %pred_id) {
@@ -188,8 +195,24 @@ a2.18:
 r18: ret i32 18
 a2.23:
   %m23 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.succ, i64 4)
-  br i1 %m23, label %r23, label %ret.none
+  br i1 %m23, label %r23, label %a2.mup
 r23: ret i32 23
+a2.mup:
+  %mmup = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.move_up, i64 7)
+  br i1 %mmup, label %r15, label %a2.mdn
+a2.mdn:
+  %mmdn = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.move_down, i64 9)
+  br i1 %mmdn, label %r16, label %a2.mrt
+a2.mrt:
+  %mmrt = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.move_right, i64 10)
+  br i1 %mmrt, label %r17, label %a2.mlf
+a2.mlf:
+  %mmlf = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.move_left, i64 9)
+  br i1 %mmlf, label %r18, label %a2.29
+a2.29:
+  %m29 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.lt, i64 2)
+  br i1 %m29, label %r29, label %ret.none
+r29: ret i32 29
 
 chk.ar3:
   %is_ar3 = icmp eq i32 %ar, 3
@@ -364,8 +387,16 @@ entry:
 ; Returns true if %list_sym is a non-empty list `[h, ...]`.
 define internal i1 @list_head_tail(ptr %kb, i32 %list_sym, ptr %out_head, ptr %out_tail) {
 entry:
+  %neg_s = icmp slt i32 %list_sym, 0
+  br i1 %neg_s, label %fail, label %do.lookup
+
+do.lookup:
   %p_si = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
   %sp = call ptr @ip_interner_str_ptr(ptr %p_si, i32 %list_sym)
+  %is_np = icmp eq ptr %sp, null
+  br i1 %is_np, label %fail, label %chk.len
+
+chk.len:
   %sl = call i64 @ip_interner_str_len(ptr %p_si, i32 %list_sym)
   %ok_len = icmp uge i64 %sl, 3
   br i1 %ok_len, label %chk.br, label %fail
@@ -564,26 +595,39 @@ entry:
   %has0 = icmp ne i32 %b0, 0
   %b1 = and i32 %lit_bmask, 2
   %has1 = icmp ne i32 %b1, 0
-  ; geq (12), gt (13), and arity-3 builtins (25..28) require BOTH arg0 and arg1 bound
+  ; Unary constant generators empty(3), zero(8), one(9) can run even when arg0 is unbound (out)
+  %is_u3 = icmp eq i32 %kind, 3
+  %is_u8 = icmp eq i32 %kind, 8
+  %is_u9 = icmp eq i32 %kind, 9
+  %is_u38 = or i1 %is_u3, %is_u8
+  %is_ugen = or i1 %is_u38, %is_u9
+  ; geq (12), gt (13), lt (29), and arity-3 builtins (25..28) require BOTH arg0 and arg1 bound
   %is_cmp1 = icmp eq i32 %kind, 12
   %is_cmp2 = icmp eq i32 %kind, 13
   %is_ar3 = icmp sge i32 %kind, 25
   %is_cmp0 = or i1 %is_cmp1, %is_cmp2
   %need_both = or i1 %is_cmp0, %is_ar3
   %both = and i1 %has0, %has1
-  %res = select i1 %need_both, i1 %both, i1 %has0
+  %res0 = select i1 %need_both, i1 %both, i1 %has0
+  %res = select i1 %is_ugen, i1 true, i1 %res0
   ret i1 %res
 }
 
 ; Public: Evaluate builtin %kind at iteration %iter_idx.
 ; %args[0..1] holds bound arg symbols; %lit_bmask bit k = 1 if arg k is bound.
-; If arg1 is unbound and a solution is found, writes produced sym ID into %out_arg1.
+; If arg1 (or unary arg0 for empty/zero/one) is unbound and a solution is found, writes produced sym ID into %out_arg1.
 ; Returns 1 if solution found, 0 if no more solutions.
 define i32 @ip_builtin_eval(ptr %kb, i32 %kind, ptr %args, i32 %lit_bmask, i32 %iter_idx, ptr %out_arg1) {
 entry:
   %b0 = and i32 %lit_bmask, 1
   %has0 = icmp ne i32 %b0, 0
-  br i1 %has0, label %dispatch, label %ret.fail
+  %is_u3 = icmp eq i32 %kind, 3
+  %is_u8 = icmp eq i32 %kind, 8
+  %is_u9 = icmp eq i32 %kind, 9
+  %is_u38 = or i1 %is_u3, %is_u8
+  %is_ugen = or i1 %is_u38, %is_u9
+  %can_run = or i1 %has0, %is_ugen
+  br i1 %can_run, label %dispatch, label %ret.fail
 
 dispatch:
   %a0 = load i32, ptr %args, align 4
@@ -637,9 +681,10 @@ sw:
     i32 23, label %do.inc
     i32 24, label %do.is_list
     i32 25, label %do.prepend
-    i32 26, label %do.my_append
-    i32 27, label %do.append_
+    i32 26, label %do.append_
+    i32 27, label %do.prepend
     i32 28, label %do.add
+    i32 29, label %do.lt
   ]
 
 do.head:
@@ -657,9 +702,16 @@ chk.tail:
   br label %emit.arg1
 
 do.empty:
+  br i1 %has0, label %empty.chk, label %empty.gen
+empty.chk:
   %is_e = call i1 @sym_is_empty_list(ptr %kb, i32 %a0)
   %re = zext i1 %is_e to i32
   ret i32 %re
+empty.gen:
+  %p_si_eg = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %esid = call i32 @ip_interner_intern(ptr %p_si_eg, ptr @.b.empty_lst, i64 2)
+  store i32 %esid, ptr %out_arg1, align 4
+  ret i32 1
 
 do.last:
   ; Walk list_head_tail until tail is "[]"
@@ -742,6 +794,8 @@ od.chk:
   ret i32 %od_r
 
 do.zero:
+  br i1 %has0, label %zero.chk, label %zero.gen
+zero.chk:
   %p_si_z = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
   %sp_z = call ptr @ip_interner_str_ptr(ptr %p_si_z, i32 %a0)
   %sl_z = call i64 @ip_interner_str_len(ptr %p_si_z, i32 %a0)
@@ -752,8 +806,15 @@ z.chk:
   %zok = icmp eq i64 %zv, 0
   %zr = zext i1 %zok to i32
   ret i32 %zr
+zero.gen:
+  %p_si_zg = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %zsid = call i32 @ip_interner_intern(ptr %p_si_zg, ptr @.b.zero_s, i64 1)
+  store i32 %zsid, ptr %out_arg1, align 4
+  ret i32 1
 
 do.one:
+  br i1 %has0, label %one.chk, label %one.gen
+one.chk:
   %p_si_1 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
   %sp_1 = call ptr @ip_interner_str_ptr(ptr %p_si_1, i32 %a0)
   %sl_1 = call i64 @ip_interner_str_len(ptr %p_si_1, i32 %a0)
@@ -764,6 +825,11 @@ o1.chk:
   %o1ok = icmp eq i64 %o1v, 1
   %o1r = zext i1 %o1ok to i32
   ret i32 %o1r
+one.gen:
+  %p_si_1g = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %osid = call i32 @ip_interner_intern(ptr %p_si_1g, ptr @.b.one_s, i64 1)
+  store i32 %osid, ptr %out_arg1, align 4
+  ret i32 1
 
 do.inc:
   %p_si_i = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
@@ -801,8 +867,10 @@ do.geq:
   br i1 %has1, label %cmp.load, label %ret.fail
 do.gt:
   br i1 %has1, label %cmp.load, label %ret.fail
+do.lt:
+  br i1 %has1, label %cmp.load, label %ret.fail
 cmp.load:
-  %is_gt_op = phi i1 [ false, %do.geq ], [ true, %do.gt ]
+  %cmp_mode = phi i32 [ 0, %do.geq ], [ 1, %do.gt ], [ 2, %do.lt ]
   %p_si_c = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
   %sp_c0 = call ptr @ip_interner_str_ptr(ptr %p_si_c, i32 %a0)
   %sl_c0 = call i64 @ip_interner_str_len(ptr %p_si_c, i32 %a0)
@@ -817,7 +885,11 @@ cmp.eval:
   %cv1 = load i64, ptr %v1_tmp, align 8
   %ge_res = icmp sge i64 %cv0, %cv1
   %gt_res = icmp sgt i64 %cv0, %cv1
-  %c_res = select i1 %is_gt_op, i1 %gt_res, i1 %ge_res
+  %lt_res = icmp slt i64 %cv0, %cv1
+  %is_m1 = icmp eq i32 %cmp_mode, 1
+  %is_m2 = icmp eq i32 %cmp_mode, 2
+  %c_res0 = select i1 %is_m1, i1 %gt_res, i1 %ge_res
+  %c_res = select i1 %is_m2, i1 %lt_res, i1 %c_res0
   %c_r = zext i1 %c_res to i32
   ret i32 %c_r
 
@@ -847,7 +919,7 @@ do.up:
 up.calc:
   %ux = load i64, ptr %v0_tmp, align 8
   %uy = load i64, ptr %v1_tmp, align 8
-  %u_ok = icmp slt i64 %uy, 10
+  %u_ok = icmp slt i64 %uy, 100
   br i1 %u_ok, label %up.emit, label %ret.fail
 up.emit:
   %uy1 = add i64 %uy, 1
@@ -873,7 +945,7 @@ do.right:
 rg.calc:
   %rx = load i64, ptr %v0_tmp, align 8
   %ry = load i64, ptr %v1_tmp, align 8
-  %r_ok = icmp slt i64 %rx, 10
+  %r_ok = icmp slt i64 %rx, 100
   br i1 %r_ok, label %rg.emit, label %ret.fail
 rg.emit:
   %rx1 = add i64 %rx, 1
@@ -898,7 +970,9 @@ do.at_left:
   br i1 %ok_al, label %al.chk, label %ret.fail
 al.chk:
   %alx = load i64, ptr %v0_tmp, align 8
-  %alr = icmp eq i64 %alx, 0
+  %alr0 = icmp eq i64 %alx, 0
+  %alr1 = icmp eq i64 %alx, 1
+  %alr = or i1 %alr0, %alr1
   %alri = zext i1 %alr to i32
   ret i32 %alri
 
@@ -907,7 +981,9 @@ do.at_bottom:
   br i1 %ok_ab, label %ab.chk, label %ret.fail
 ab.chk:
   %aby = load i64, ptr %v1_tmp, align 8
-  %abr = icmp eq i64 %aby, 0
+  %abr0 = icmp eq i64 %aby, 0
+  %abr1 = icmp eq i64 %aby, 1
+  %abr = or i1 %abr0, %abr1
   %abri = zext i1 %abr to i32
   ret i32 %abri
 
@@ -916,7 +992,9 @@ do.at_right:
   br i1 %ok_ar, label %ar.chk, label %ret.fail
 ar.chk:
   %arx = load i64, ptr %v0_tmp, align 8
-  %arr = icmp eq i64 %arx, 10
+  %arr0 = icmp eq i64 %arx, 10
+  %arr1 = icmp eq i64 %arx, 100
+  %arr = or i1 %arr0, %arr1
   %arri = zext i1 %arr to i32
   ret i32 %arri
 
@@ -925,7 +1003,9 @@ do.at_top:
   br i1 %ok_at, label %at.chk, label %ret.fail
 at.chk:
   %aty = load i64, ptr %v1_tmp, align 8
-  %atr = icmp eq i64 %aty, 10
+  %atr0 = icmp eq i64 %aty, 10
+  %atr1 = icmp eq i64 %aty, 100
+  %atr = or i1 %atr0, %atr1
   %atri = zext i1 %atr to i32
   ret i32 %atri
 
@@ -1106,6 +1186,9 @@ add.calc:
 
 emit.arg2:
   %res_sid2 = phi i32 [ %pr_sid, %prep.done ], [ %a1, %ma.ret2 ], [ %a0, %ma.ret1 ], [ %ma_sid, %ma.copy ], [ %ap_sid, %ap.elem ], [ %ad_sid, %add.calc ]
+  %bad_s2 = icmp slt i32 %res_sid2, 0
+  br i1 %bad_s2, label %ret.fail, label %emit.arg2.ok
+emit.arg2.ok:
   br i1 %has2, label %cmp.arg2, label %bind.arg2
 
 cmp.arg2:
@@ -1119,6 +1202,9 @@ bind.arg2:
 
 emit.arg1:
   %res_sid = phi i32 [ %hv, %chk.head ], [ %tv, %chk.tail ], [ %lh, %last.found ], [ %isid, %inc.fmt ], [ %dsid, %dec.fmt ], [ %lsid, %len.done ], [ %usid, %up.emit ], [ %dnsid, %dn.emit ], [ %rgsid, %rg.emit ], [ %lfsid, %lf.emit ]
+  %bad_s1 = icmp slt i32 %res_sid, 0
+  br i1 %bad_s1, label %ret.fail, label %emit.arg1.ok
+emit.arg1.ok:
   br i1 %has1, label %cmp.arg1, label %bind.arg1
 
 cmp.arg1:

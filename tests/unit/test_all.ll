@@ -54,7 +54,11 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 @bk_bk   = private unnamed_addr constant [112 x i8] c"mother(ann,amy).\0Amother(amy,amelia).\0Afather(steve,amy).\0Aparent(A,B) :- mother(A,B).\0Aparent(A,B) :- father(A,B).\0A"
 @bk_bias = private unnamed_addr constant [47 x i8]  c"head_pred(grandparent,2).\0Abody_pred(parent,2).\0A"
 
-@msg_pass = private unnamed_addr constant [75 x i8] c"test_all (100%% LLVM IR): PASS (arena, bitset, PI, rec, robots, bk_rules)\0A\00"
+; Test 5: Functional list recursion (synthesis-droplast: empty(out), append_, spaced list normalization)
+@dl_exs  = private unnamed_addr constant [113 x i8] c"pos(f([1, 2, 3],[1, 2])).\0Apos(f([4, 5, 6, 7],[4, 5, 6])).\0Aneg(f([1, 2, 3],[1, 2, 3])).\0Aneg(f([1, 2, 3],[2, 3])).\0A"
+@dl_bias = private unnamed_addr constant [400 x i8] c"enable_recursion.\0Amax_body(4).\0Amax_vars(5).\0Ahead_pred(f,2).\0Abody_pred(head,2).\0Abody_pred(tail,2).\0Abody_pred(empty,1).\0Abody_pred(append_,3).\0Atype(f,(list,list)).\0Atype(head,(list,element)).\0Atype(tail,(list,list)).\0Atype(empty,(list,)).\0Atype(append_,(element,list,list)).\0Adirection(f,(in,out)).\0Adirection(head,(in,out)).\0Adirection(tail,(in,out)).\0Adirection(empty,(out,)).\0Adirection(append_,(in,in,out)).\0A"
+
+@msg_pass = private unnamed_addr constant [85 x i8] c"test_all (100%% LLVM IR): PASS (arena, bitset, PI, rec, robots, bk_rules, droplast)\0A\00"
 @msg_fail = private unnamed_addr constant [33 x i8] c"test_all (LLVM IR): FAIL at #%d\0A\00"
 
 define i32 @main() {
@@ -173,7 +177,25 @@ t.bkrules:
   %bk_a = and i1 %bk_o1, %bk_o2
   %bk_b = and i1 %bk_o3, %bk_o4
   %bk_ok = and i1 %bk_a, %bk_b
-  br i1 %bk_ok, label %pass, label %fail.6
+  br i1 %bk_ok, label %t.droplast, label %fail.6
+
+  ; ---- 6. Test synthesis-droplast (Functional recursion + append_ + empty(out), Size: 8) ----
+t.droplast:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_dl = call i32 @ip_solve(ptr @dl_exs, i64 113, ptr @rb_bk, i64 1, ptr @dl_bias, i64 400,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp5 = load i32, ptr %p_tp1, align 4
+  %fp5 = load i32, ptr %p_fp1, align 4
+  %sz5 = load i32, ptr %p_sz1, align 4
+  %dl_o1 = icmp eq i32 %rc_dl, 0
+  %dl_o2 = icmp eq i32 %tp5, 2
+  %dl_o3 = icmp eq i32 %fp5, 0
+  %dl_o4 = icmp eq i32 %sz5, 8
+  %dl_a = and i1 %dl_o1, %dl_o2
+  %dl_b = and i1 %dl_o3, %dl_o4
+  %dl_ok = and i1 %dl_a, %dl_b
+  br i1 %dl_ok, label %pass, label %fail.7
 
 pass:
   %pp = call i32 (ptr, ...) @printf(ptr @msg_pass)
@@ -199,4 +221,7 @@ fail.5:
 fail.6:
   %pf6 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 6)
   ret i32 6
+fail.7:
+  %pf7 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 7)
+  ret i32 7
 }

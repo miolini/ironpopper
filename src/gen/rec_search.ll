@@ -29,8 +29,8 @@ define i32 @ip_rec_init(ptr %rs, ptr %arena) {
 entry:
   %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
   %cl_sz = ptrtoint ptr %cl_sz_p to i64
-  %bbytes = mul i64 %cl_sz, 64
-  %rbytes = mul i64 %cl_sz, 32
+  %bbytes = mul i64 %cl_sz, 256
+  %rbytes = mul i64 %cl_sz, 2048
   %bases = call ptr @ip_arena_alloc(ptr %arena, i64 %bbytes, i64 8)
   %recs = call ptr @ip_arena_alloc(ptr %arena, i64 %rbytes, i64 8)
   %n1 = icmp eq ptr %bases, null
@@ -47,10 +47,10 @@ init:
   %f5 = getelementptr inbounds %IpRecState, ptr %rs, i32 0, i32 5
   store ptr %bases, ptr %f0, align 8
   store i32 0, ptr %f1, align 4
-  store i32 64, ptr %f2, align 4
+  store i32 256, ptr %f2, align 4
   store ptr %recs, ptr %f3, align 8
   store i32 0, ptr %f4, align 4
-  store i32 32, ptr %f5, align 4
+  store i32 2048, ptr %f5, align 4
   ret i32 0
 
 err.oom:

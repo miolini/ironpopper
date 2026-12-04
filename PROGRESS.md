@@ -281,3 +281,24 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Replaced `src/gpu/build_gpu.py` with direct `mlir-opt` / `mlir-translate` / `llc` rules in `Makefile` (SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`).
 - Removed all 19 non-LLVM/MLIR source files (`*.c`, `*.h`, `*.m`, `*.py`, `*.mjs`, `*.sh`).
 - Verified `make clean && make all test` PASS and live 64 GiB disk-backed CLI execution on `kinship-pi` and `iggp-ultimatium-goal`.
+
+### 2026-12-03 — Task 29: Closing Popper Parity Gaps (Functional Recursion, List Builtins, Robots Recursion)
+- **Functional / Recursive Output Evaluation (`src/tester/tester.ll`)**:
+  - Implemented `@eval_func_body` and `@eval_func_pred` with cycle detection on `(pred_id, arg0)` and head-grounding verification so recursive calls with unbound outputs (e.g., `f(V3, V2)` with `direction(f, (in, out))`) evaluate functionally.
+  - Raised recursion call-stack depth from 64 to 128 (`[128 x %IpCallFrame]`) to support deep grid trajectories (`robots-recursion`, 96 steps).
+  - Fixed `select_next_lit` priority so ready rule-defined recursive calls (`1000000 + unbound`) are always selected before unready builtins (`2000000`).
+  - Wired unary constant output binding (`empty/1`, `zero/1`, `one/1`) into `handle.builtin`.
+- **Builtins & List Normalization (`src/tester/builtins.ll`, `src/parser/parser.ll`)**:
+  - Added `move_up`, `move_down`, `move_right`, `move_left`, and `lt/2`; extended grid bounds to `0|1` and `10|100` for `robots-recursion`.
+  - Enabled unbound `arg0` constant generation (`direction(..., (out,))`) for `empty/1` (`"[]"`), `zero/1` (`"0"`), and `one/1` (`"1"`).
+  - Aligned `my_append/3` (`append(A,[B],C)`) and `append_/3` (`append([A],B,C)`) with upstream Popper BK definitions and added negative sym-ID guards in `list_head_tail` / `emit.arg1` / `emit.arg2`.
+  - Added whitespace canonicalization for `[...]` list terms in `src/parser/parser.ll` so spaced lists (`[1, 2, 3]`) match constructed lists (`[1,2,3]`).
+- **Recursive Search & Sound LFF Pruning (`src/gen/rec_search.ll`, `src/loop/loop.ll`)**:
+  - Raised `rec_state` capacities (`base_cap = 256`, `rec_cap = 2048`) and captured `nb <= 4` recursive candidates.
+  - Guarded `zero_tp` specialization pruning in `src/loop/loop.ll` when `allow_rec != 0` so inconsistent `tp == 0` clauses (e.g. `tail(V0, V1)`) do not prune valid recursive base cases (`empty(V1), tail(V0, V1)`).
+- **Verified Popper Benchmark Parity**:
+  - `robots-recursion`: **100% Precision & Recall** (`TP:20/20 TN:21/21 FP:0 Size:6`, exact Popper solution).
+  - `synthesis-droplast`: **100% Precision & Recall** (`TP:10/10 TN:11/11 FP:0 Size:8`, exact Popper solution).
+  - `synthesis-reverse`: **100% Precision & Recall** (`TP:4/4 TN:5/5 FP:0 Size:9`).
+  - `zendo2` (`-j`): **100% Precision & Recall** (`TP:100/100 TN:100/100 FP:0 Size:14`); `zendo3` (`-j`): **100% Precision & Recall** (`TP:50/50 TN:50/50 FP:0 Size:19`); `iggp-farming-next-has-arson`: **100% Precision & Recall** (`TP:125/125 TN:875/875 FP:0 Size:14`).
+  - Added `droplast` regression test to `tests/unit/test_all.ll`; `make clean && make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 70,106 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).

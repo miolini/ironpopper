@@ -707,7 +707,7 @@ noiseless.branch:
   ; in rec_state so joint search can pair them with clean individual bases!
   %rec_mode = icmp ne i32 %allow_rec, 0
   %rs_ge2_u = icmp sge i32 %nb, 2
-  %rs_le3_u = icmp sle i32 %nb, 3
+  %rs_le3_u = icmp sle i32 %nb, 4
   %rs_rec_u0 = and i1 %rec_mode, %is_rec
   %rs_rec_u1 = and i1 %rs_ge2_u, %rs_le3_u
   %rs_rec_u = and i1 %rs_rec_u0, %rs_rec_u1
@@ -789,8 +789,13 @@ nl.after.recpool:
   ; Coverage-based subsumption pruning (popper/subsume.py):
   ; If candidate is inconsistent but its positive coverage is already a subset of a
   ; smaller/equal consistent rule in comb, prune all specializations!
+  ; NOTE: When recursion is enabled, do NOT prune specializations on tp == 0 alone,
+  ; because a clause with tp == 0 (e.g. tail(V0,V1) or a recursive prefix) can
+  ; specialize into a needed base case (empty(V1), tail(V0,V1)) or recursive rule!
   %is_subsumed = call i1 @ip_combiner_is_subsumed(ptr %comb, ptr %tmp_pbs, i32 %rsize)
-  %learn_spec0 = or i1 %zero_tp, %is_cons
+  %no_rec_mode = icmp eq i32 %allow_rec, 0
+  %prune_ztp = and i1 %zero_tp, %no_rec_mode
+  %learn_spec0 = or i1 %prune_ztp, %is_cons
   %learn_spec = or i1 %learn_spec0, %is_subsumed
   br i1 %learn_spec, label %nl.add.ng, label %nl.try.joiner
 
