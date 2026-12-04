@@ -62,6 +62,9 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.non_datalog      = private unnamed_addr constant [11 x i8] c"non_datalog"
 @.str.allow_singletons = private unnamed_addr constant [16 x i8] c"allow_singletons"
 @.str.functional       = private unnamed_addr constant [10 x i8] c"functional"
+@.str.magic_all        = private unnamed_addr constant [15 x i8] c"magic_value_all"
+@.str.magic_type       = private unnamed_addr constant [16 x i8] c"magic_value_type"
+@.str.magic_val        = private unnamed_addr constant [11 x i8] c"magic_value"
 @.str.enable_recursion = private unnamed_addr constant [16 x i8] c"enable_recursion"
 @.str.enable_pi        = private unnamed_addr constant [9 x i8]  c"enable_pi"
 @.str.unique_type      = private unnamed_addr constant [11 x i8] c"unique_type"
@@ -1155,15 +1158,86 @@ chk.as:
 
 chk.fn:
   %is_fn = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.functional, i64 10)
-  br i1 %is_fn, label %set.bflag, label %skip.stmt
+  br i1 %is_fn, label %set.bflag, label %chk.mall
+
+chk.mall:
+  %is_mall = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.magic_all, i64 15)
+  br i1 %is_mall, label %set.bflag, label %chk.mtype
 
 set.bflag:
-  %bf_bit = phi i32 [ 1, %chk.nd ], [ 2, %chk.as ], [ 4, %chk.fn ]
+  %bf_bit = phi i32 [ 1, %chk.nd ], [ 2, %chk.as ], [ 4, %chk.fn ], [ 8, %chk.mall ]
   %p_bf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
   %old_bf = load i32, ptr %p_bf, align 4
   %new_bf = or i32 %old_bf, %bf_bit
   store i32 %new_bf, ptr %p_bf, align 4
   %bfd = call i1 @lex_expect(ptr %lex, i8 46)
+  br label %stmt.loop
+
+chk.mtype:
+  %is_mtype = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.magic_type, i64 16)
+  br i1 %is_mtype, label %parse.mtype, label %chk.mval
+
+parse.mtype:
+  %mt1 = call i1 @lex_expect(ptr %lex, i8 40)
+  %mt2 = call i1 @lex_read_term(ptr %lex, ptr %s1)
+  %mt3 = call i1 @lex_expect(ptr %lex, i8 41)
+  %mt4 = call i1 @lex_expect(ptr %lex, i8 46)
+  br i1 %mt2, label %store.mtype, label %skip.stmt
+
+store.mtype:
+  %mtp2 = load ptr, ptr %s1, align 8
+  %p_mtl2 = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 1
+  %mtl2 = load i64, ptr %p_mtl2, align 8
+  %p_tin3 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 3
+  %mtid = call i32 @ip_interner_intern(ptr %p_tin3, ptr %mtp2, i64 %mtl2)
+  %mt_ok1 = icmp sge i32 %mtid, 0
+  %mt_ok2 = icmp slt i32 %mtid, 32
+  %mt_ok = and i1 %mt_ok1, %mt_ok2
+  br i1 %mt_ok, label %set.mtype, label %stmt.loop
+
+set.mtype:
+  %p_mtm = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 29
+  %old_mtm = load i32, ptr %p_mtm, align 4
+  %mt_bit = shl i32 1, %mtid
+  %new_mtm = or i32 %old_mtm, %mt_bit
+  store i32 %new_mtm, ptr %p_mtm, align 4
+  br label %stmt.loop
+
+chk.mval:
+  %is_mval = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.magic_val, i64 11)
+  br i1 %is_mval, label %parse.mval, label %skip.stmt
+
+parse.mval:
+  %mv1 = call i1 @lex_expect(ptr %lex, i8 40)
+  %mv2 = call i1 @lex_read_term(ptr %lex, ptr %s1)
+  %mv3 = call i1 @lex_expect(ptr %lex, i8 44)
+  %mv4 = call i1 @lex_read_term(ptr %lex, ptr %s2)
+  %mv5 = call i1 @lex_expect(ptr %lex, i8 41)
+  %mv6 = call i1 @lex_expect(ptr %lex, i8 46)
+  %mv_ok = and i1 %mv2, %mv4
+  br i1 %mv_ok, label %store.mval, label %skip.stmt
+
+store.mval:
+  %mvp1 = load ptr, ptr %s1, align 8
+  %p_mvl1 = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 1
+  %mvl1 = load i64, ptr %p_mvl1, align 8
+  %mv_pid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr %mvp1, i64 %mvl1, i32 0)
+  %mv_pok = icmp sge i32 %mv_pid, 0
+  br i1 %mv_pok, label %emit.mval, label %stmt.loop
+
+emit.mval:
+  %mvp2 = load ptr, ptr %s2, align 8
+  %p_mvl2 = getelementptr inbounds %IpSlice, ptr %s2, i32 0, i32 1
+  %mvl2 = load i64, ptr %p_mvl2, align 8
+  %mv_arg = call i32 @slice_to_i32(ptr %mvp2, i64 %mvl2)
+  %pk_k4 = shl i64 4, 48
+  %pk_mp = zext i32 %mv_pid to i64
+  %pk_mps = shl i64 %pk_mp, 24
+  %pk_ma = zext i32 %mv_arg to i64
+  %pk_mas = shl i64 %pk_ma, 8
+  %pk_m0 = or i64 %pk_k4, %pk_mps
+  %pk_mv = or i64 %pk_m0, %pk_mas
+  %rc_mv = call i32 @ip_kb_add_asp_con(ptr %kb, i64 %pk_mv)
   br label %stmt.loop
 
 parse.oo:

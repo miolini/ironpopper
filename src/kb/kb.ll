@@ -83,6 +83,8 @@ declare ptr @ip_arena_calloc(ptr, i64, i64)
 declare i32 @ip_interner_init(ptr, ptr, i32)
 declare i32 @ip_interner_intern(ptr, ptr, i64)
 declare i32 @ip_interner_lookup(ptr, ptr, i64)
+declare ptr @ip_interner_str_ptr(ptr, i32)
+declare i64 @ip_interner_str_len(ptr, i32)
 declare i64 @ip_hash_u64(i64)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
@@ -939,4 +941,342 @@ store:
 
 oom:
   ret i32 1
+}
+
+; Helper: synthesize a unary magic-value constant predicate `c_<sym>(sym)` if not already seen.
+define internal void @add_magic_const(ptr %kb, i32 %sym_id, i32 %tid, ptr %seen, ptr %p_nseen) {
+entry:
+  %nseen = load i32, ptr %p_nseen, align 4
+  %full = icmp sge i32 %nseen, 32
+  br i1 %full, label %ret, label %dedup.loop
+
+dedup.loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %dedup.step ]
+  %m = icmp slt i32 %i, %nseen
+  br i1 %m, label %dedup.chk, label %do.add
+
+dedup.chk:
+  %ps = getelementptr inbounds i32, ptr %seen, i32 %i
+  %sv = load i32, ptr %ps, align 4
+  %eq = icmp eq i32 %sv, %sym_id
+  br i1 %eq, label %ret, label %dedup.step
+
+dedup.step:
+  %i.next = add i32 %i, 1
+  br label %dedup.loop
+
+do.add:
+  %pdst = getelementptr inbounds i32, ptr %seen, i32 %nseen
+  store i32 %sym_id, ptr %pdst, align 4
+  %n1 = add i32 %nseen, 1
+  store i32 %n1, ptr %p_nseen, align 4
+
+  %p_si = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %sp = call ptr @ip_interner_str_ptr(ptr %p_si, i32 %sym_id)
+  %sl = call i64 @ip_interner_str_len(ptr %p_si, i32 %sym_id)
+  %too_l = icmp ugt i64 %sl, 120
+  %zlen = icmp eq i64 %sl, 0
+  %bad_l = or i1 %too_l, %zlen
+  br i1 %bad_l, label %ret, label %mk.name
+
+mk.name:
+  %nbuf = alloca [128 x i8], align 1
+  %n0 = getelementptr inbounds [128 x i8], ptr %nbuf, i64 0, i64 0
+  %n1p = getelementptr inbounds [128 x i8], ptr %nbuf, i64 0, i64 1
+  %n2p = getelementptr inbounds [128 x i8], ptr %nbuf, i64 0, i64 2
+  store i8 99, ptr %n0, align 1   ; 'c'
+  store i8 95, ptr %n1p, align 1  ; '_'
+  call void @llvm.memcpy.p0.p0.i64(ptr %n2p, ptr %sp, i64 %sl, i1 false)
+  %nlen = add i64 %sl, 2
+  %mpid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr %nbuf, i64 %nlen, i32 1)
+  %bad_p = icmp slt i32 %mpid, 0
+  br i1 %bad_p, label %ret, label %cfg.pred
+
+cfg.pred:
+  %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %mpid)
+  %p_isb = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 3
+  %p_oo = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 20
+  store i32 1, ptr %p_isb, align 4
+  store i32 1, ptr %p_oo, align 4
+  %has_t = icmp sge i32 %tid, 0
+  br i1 %has_t, label %set.t, label %add.f
+
+set.t:
+  %p_ht = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 4
+  %p_at0 = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 6, i32 0
+  store i32 1, ptr %p_ht, align 4
+  store i32 %tid, ptr %p_at0, align 4
+  br label %add.f
+
+add.f:
+  %farg = alloca [1 x i32], align 4
+  store i32 %sym_id, ptr %farg, align 4
+  %rc = call i32 @ip_kb_add_fact(ptr %kb, i32 %mpid, ptr %farg)
+  br label %ret
+
+ret:
+  ret void
+}
+
+; Materialize magic-value constant predicates (`magic_value`, `magic_value_type`, `magic_value_all`)
+; before index building. Fast-path no-op when no magic directives are present.
+define i32 @ip_kb_materialize_magic(ptr %kb) {
+entry:
+  %p_bf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
+  %bf = load i32, ptr %p_bf, align 4
+  %mall_b = and i32 %bf, 8
+  %is_mall = icmp ne i32 %mall_b, 0
+  %p_mtm = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 29
+  %mtm = load i32, ptr %p_mtm, align 4
+  %has_mtm = icmp ne i32 %mtm, 0
+  %p_nasp = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 27
+  %nasp = load i32, ptr %p_nasp, align 4
+  %has_asp = icmp sgt i32 %nasp, 0
+  %any1 = or i1 %is_mall, %has_mtm
+  %any = or i1 %any1, %has_asp
+  br i1 %any, label %run, label %ret.ok
+
+run:
+  %seen = alloca [32 x i32], align 4
+  %nseen = alloca i32, align 4
+  store i32 0, ptr %nseen, align 4
+  %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
+  %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
+  %p_npos = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 10
+  %p_pargs = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 9
+  %hpid = load i32, ptr %p_hpid, align 4
+  %har = load i32, ptr %p_har, align 4
+  %npos = load i32, ptr %p_npos, align 4
+  %pargs = load ptr, ptr %p_pargs, align 8
+  %p_np = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
+  %orig_np = load i32, ptr %p_np, align 4
+  br i1 %is_mall, label %do.mall, label %chk.mtm
+
+do.mall:
+  %hinfo_m = call ptr @ip_kb_pred_info(ptr %kb, i32 %hpid)
+  %p_hht_m = getelementptr inbounds %IpPredInfo, ptr %hinfo_m, i32 0, i32 4
+  %hht_m = load i32, ptr %p_hht_m, align 4
+  %h_has_t = icmp ne i32 %hht_m, 0
+  br label %mall.ex.loop
+
+mall.ex.loop:
+  %mei = phi i32 [ 0, %do.mall ], [ %mei.next, %mall.ex.step ]
+  %mem = icmp slt i32 %mei, %npos
+  br i1 %mem, label %mall.col.init, label %mall.sym.init
+
+mall.col.init:
+  br label %mall.col.loop
+
+mall.col.loop:
+  %mc = phi i32 [ 0, %mall.col.init ], [ %mc.next, %mall.col.step ]
+  %mcm = icmp slt i32 %mc, %har
+  br i1 %mcm, label %mall.col.body, label %mall.ex.step
+
+mall.col.body:
+  %m_idx0 = mul i32 %mei, %har
+  %m_idx = add i32 %m_idx0, %mc
+  %p_msym = getelementptr inbounds i32, ptr %pargs, i32 %m_idx
+  %msym = load i32, ptr %p_msym, align 4
+  %p_htc = getelementptr inbounds %IpPredInfo, ptr %hinfo_m, i32 0, i32 6, i32 %mc
+  %htc = load i32, ptr %p_htc, align 4
+  %mtid_c = select i1 %h_has_t, i32 %htc, i32 -1
+  call void @add_magic_const(ptr %kb, i32 %msym, i32 %mtid_c, ptr %seen, ptr %nseen)
+  br label %mall.col.step
+
+mall.col.step:
+  %mc.next = add i32 %mc, 1
+  br label %mall.col.loop
+
+mall.ex.step:
+  %mei.next = add i32 %mei, 1
+  br label %mall.ex.loop
+
+mall.sym.init:
+  %p_nsyms = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1, i32 2
+  %nsyms = load i32, ptr %p_nsyms, align 4
+  br label %mall.sym.loop
+
+mall.sym.loop:
+  %msi = phi i32 [ 0, %mall.sym.init ], [ %msi.next, %mall.sym.step ]
+  %msm = icmp slt i32 %msi, %nsyms
+  br i1 %msm, label %mall.sym.body, label %chk.mtm
+
+mall.sym.body:
+  call void @add_magic_const(ptr %kb, i32 %msi, i32 -1, ptr %seen, ptr %nseen)
+  br label %mall.sym.step
+
+mall.sym.step:
+  %msi.next = add i32 %msi, 1
+  br label %mall.sym.loop
+
+chk.mtm:
+  br i1 %has_mtm, label %mtm.pred.loop, label %chk.asp.m
+
+mtm.pred.loop:
+  %tp = phi i32 [ 0, %chk.mtm ], [ %tp.next, %mtm.pred.step ]
+  %tpm = icmp slt i32 %tp, %orig_np
+  br i1 %tpm, label %mtm.pred.body, label %chk.asp.m
+
+mtm.pred.body:
+  %tpi = call ptr @ip_kb_pred_info(ptr %kb, i32 %tp)
+  %p_tht = getelementptr inbounds %IpPredInfo, ptr %tpi, i32 0, i32 4
+  %tht = load i32, ptr %p_tht, align 4
+  %t_has_t = icmp ne i32 %tht, 0
+  br i1 %t_has_t, label %mtm.col.init, label %mtm.pred.step
+
+mtm.col.init:
+  %p_tar = getelementptr inbounds %IpPredInfo, ptr %tpi, i32 0, i32 1
+  %tar = load i32, ptr %p_tar, align 4
+  %p_tfc = getelementptr inbounds %IpPredInfo, ptr %tpi, i32 0, i32 8
+  %tfc = load i32, ptr %p_tfc, align 4
+  %p_tf = getelementptr inbounds %IpPredInfo, ptr %tpi, i32 0, i32 10
+  %tfa = load ptr, ptr %p_tf, align 8
+  br label %mtm.col.loop
+
+mtm.col.loop:
+  %tc = phi i32 [ 0, %mtm.col.init ], [ %tc.next, %mtm.col.step ]
+  %tcm = icmp slt i32 %tc, %tar
+  br i1 %tcm, label %mtm.col.chk, label %mtm.pred.step
+
+mtm.col.chk:
+  %p_tid = getelementptr inbounds %IpPredInfo, ptr %tpi, i32 0, i32 6, i32 %tc
+  %tid_v = load i32, ptr %p_tid, align 4
+  %t_ok1 = icmp sge i32 %tid_v, 0
+  %t_ok2 = icmp slt i32 %tid_v, 32
+  %t_ok = and i1 %t_ok1, %t_ok2
+  br i1 %t_ok, label %mtm.col.bit, label %mtm.col.step
+
+mtm.col.bit:
+  %tbit = shl i32 1, %tid_v
+  %thit_i = and i32 %mtm, %tbit
+  %thit = icmp ne i32 %thit_i, 0
+  br i1 %thit, label %mtm.scan.f, label %mtm.col.step
+
+mtm.scan.f:
+  br label %mtm.f.loop
+
+mtm.f.loop:
+  %tfi = phi i32 [ 0, %mtm.scan.f ], [ %tfi.next, %mtm.f.step ]
+  %tfm = icmp slt i32 %tfi, %tfc
+  br i1 %tfm, label %mtm.f.body, label %mtm.col.step
+
+mtm.f.body:
+  %tf_o0 = mul i32 %tfi, %tar
+  %tf_o = add i32 %tf_o0, %tc
+  %p_tsym = getelementptr inbounds i32, ptr %tfa, i32 %tf_o
+  %tsym = load i32, ptr %p_tsym, align 4
+  call void @add_magic_const(ptr %kb, i32 %tsym, i32 %tid_v, ptr %seen, ptr %nseen)
+  br label %mtm.f.step
+
+mtm.f.step:
+  %tfi.next = add i32 %tfi, 1
+  br label %mtm.f.loop
+
+mtm.col.step:
+  %tc.next = add i32 %tc, 1
+  br label %mtm.col.loop
+
+mtm.pred.step:
+  %tp.next = add i32 %tp, 1
+  br label %mtm.pred.loop
+
+chk.asp.m:
+  br i1 %has_asp, label %asp.m.init, label %ret.ok
+
+asp.m.init:
+  %p_aarr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 26
+  %aarr = load ptr, ptr %p_aarr, align 8
+  br label %asp.m.loop
+
+asp.m.loop:
+  %ai = phi i32 [ 0, %asp.m.init ], [ %ai.next, %asp.m.step ]
+  %am = icmp slt i32 %ai, %nasp
+  br i1 %am, label %asp.m.body, label %ret.ok
+
+asp.m.body:
+  %p_ae = getelementptr inbounds i64, ptr %aarr, i32 %ai
+  %ae = load i64, ptr %p_ae, align 8
+  %ak64 = lshr i64 %ae, 48
+  %ak = trunc i64 %ak64 to i32
+  %is_k4 = icmp eq i32 %ak, 4
+  br i1 %is_k4, label %asp.k4, label %asp.m.step
+
+asp.k4:
+  %ap1_64 = lshr i64 %ae, 24
+  %ap1_m = and i64 %ap1_64, 16777215
+  %mp = trunc i64 %ap1_m to i32
+  %ap2_64 = lshr i64 %ae, 8
+  %ap2_m = and i64 %ap2_64, 65535
+  %marg0 = trunc i64 %ap2_m to i32
+  %mpi = call ptr @ip_kb_pred_info(ptr %kb, i32 %mp)
+  %p_mar = getelementptr inbounds %IpPredInfo, ptr %mpi, i32 0, i32 1
+  %mar = load i32, ptr %p_mar, align 4
+  %m_bad_ar = icmp sle i32 %mar, 0
+  br i1 %m_bad_ar, label %asp.m.step, label %asp.k4.col
+
+asp.k4.col:
+  %over = icmp sge i32 %marg0, %mar
+  %gt0 = icmp sgt i32 %marg0, 0
+  %adj = and i1 %over, %gt0
+  %marg_m1 = sub i32 %marg0, 1
+  %col = select i1 %adj, i32 %marg_m1, i32 %marg0
+  %col_ok1 = icmp sge i32 %col, 0
+  %col_ok2 = icmp slt i32 %col, %mar
+  %col_ok = and i1 %col_ok1, %col_ok2
+  br i1 %col_ok, label %asp.k4.tid, label %asp.m.step
+
+asp.k4.tid:
+  %p_mht = getelementptr inbounds %IpPredInfo, ptr %mpi, i32 0, i32 4
+  %mht = load i32, ptr %p_mht, align 4
+  %m_has_t = icmp ne i32 %mht, 0
+  %p_mtc = getelementptr inbounds %IpPredInfo, ptr %mpi, i32 0, i32 6, i32 %col
+  %mtc = load i32, ptr %p_mtc, align 4
+  %mtid = select i1 %m_has_t, i32 %mtc, i32 -1
+  %is_hp_m = icmp eq i32 %mp, %hpid
+  br i1 %is_hp_m, label %asp.k4.pos, label %asp.k4.facts
+
+asp.k4.pos:
+  br label %k4.p.loop
+k4.p.loop:
+  %kpi = phi i32 [ 0, %asp.k4.pos ], [ %kpi.next, %k4.p.step ]
+  %kpm = icmp slt i32 %kpi, %npos
+  br i1 %kpm, label %k4.p.body, label %asp.m.step
+k4.p.body:
+  %kp_o0 = mul i32 %kpi, %har
+  %kp_o = add i32 %kp_o0, %col
+  %p_kps = getelementptr inbounds i32, ptr %pargs, i32 %kp_o
+  %kps = load i32, ptr %p_kps, align 4
+  call void @add_magic_const(ptr %kb, i32 %kps, i32 %mtid, ptr %seen, ptr %nseen)
+  br label %k4.p.step
+k4.p.step:
+  %kpi.next = add i32 %kpi, 1
+  br label %k4.p.loop
+
+asp.k4.facts:
+  %p_mfc = getelementptr inbounds %IpPredInfo, ptr %mpi, i32 0, i32 8
+  %mfc = load i32, ptr %p_mfc, align 4
+  %p_mf = getelementptr inbounds %IpPredInfo, ptr %mpi, i32 0, i32 10
+  %mfa = load ptr, ptr %p_mf, align 8
+  br label %k4.f.loop
+k4.f.loop:
+  %kfi = phi i32 [ 0, %asp.k4.facts ], [ %kfi.next, %k4.f.step ]
+  %kfm = icmp slt i32 %kfi, %mfc
+  br i1 %kfm, label %k4.f.body, label %asp.m.step
+k4.f.body:
+  %kf_o0 = mul i32 %kfi, %mar
+  %kf_o = add i32 %kf_o0, %col
+  %p_kfs = getelementptr inbounds i32, ptr %mfa, i32 %kf_o
+  %kfs = load i32, ptr %p_kfs, align 4
+  call void @add_magic_const(ptr %kb, i32 %kfs, i32 %mtid, ptr %seen, ptr %nseen)
+  br label %k4.f.step
+k4.f.step:
+  %kfi.next = add i32 %kfi, 1
+  br label %k4.f.loop
+
+asp.m.step:
+  %ai.next = add i32 %ai, 1
+  br label %asp.m.loop
+
+ret.ok:
+  ret i32 0
 }

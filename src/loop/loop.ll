@@ -85,6 +85,7 @@ declare i64  @ip_interner_str_len(ptr, i32)
 declare i32  @ip_kb_init(ptr, ptr)
 declare i32  @ip_kb_get_or_add_pred(ptr, ptr, i64, i32)
 declare ptr  @ip_kb_pred_info(ptr, i32)
+declare i32  @ip_kb_materialize_magic(ptr)
 declare i32  @ip_kb_build_indices(ptr)
 declare i32  @ip_parse_bias(ptr, ptr, i64)
 declare i32  @ip_parse_bk(ptr, ptr, i64)
@@ -114,6 +115,7 @@ declare i1   @ip_rec_joint_search_noisy(ptr, ptr, i32, i32, ptr, ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 @.str.inv1 = private unnamed_addr constant [4 x i8] c"inv1"
+@.str.inv2 = private unnamed_addr constant [4 x i8] c"inv2"
 
 ; Helper: append single byte to output buffer if space remains.
 define internal i64 @buf_putc(ptr %out, i64 %cap, i64 %pos, i8 %ch) {
@@ -378,9 +380,11 @@ parse.all:
   %rc_bias = call i32 @ip_parse_bias(ptr %kb, ptr %bias_ptr, i64 %bias_len)
   %rc_bk = call i32 @ip_parse_bk(ptr %kb, ptr %bk_ptr, i64 %bk_len)
   %rc_exs = call i32 @ip_parse_exs(ptr %kb, ptr %exs_ptr, i64 %exs_len)
+  %rc_mag = call i32 @ip_kb_materialize_magic(ptr %kb)
   %rc_idx = call i32 @ip_kb_build_indices(ptr %kb)
   %e1 = or i32 %rc_bias, %rc_bk
-  %e2 = or i32 %rc_exs, %rc_idx
+  %e2a = or i32 %rc_exs, %rc_mag
+  %e2 = or i32 %e2a, %rc_idx
   %e_all = or i32 %e1, %e2
   %parse_ok = icmp eq i32 %e_all, 0
   br i1 %parse_ok, label %load.settings, label %ret.err.parse
@@ -1182,14 +1186,17 @@ chk.pi:
   ; and head(V0,V1) :- inv1(V0,V2), inv1(V2,V1) covers all positives with 0 negatives and size 7 < cur_tot_sz!
   %try_pi1 = icmp ne i32 %allow_pi, 0
   %try_pi2 = icmp eq i32 %har, 2
-  %try_pi3 = icmp sgt i32 %cur_tot_sz, 7
+  %try_pi3a = icmp sgt i32 %cur_tot_sz, 7
+  %try_pi3b = icmp eq i32 %cur_bnr, 0
+  %try_pi3 = or i1 %try_pi3a, %try_pi3b
   %try_pi_a = and i1 %try_pi1, %try_pi2
   %try_pi = and i1 %try_pi_a, %try_pi3
   br i1 %try_pi, label %pi.search, label %final.eval
 
 pi.search:
-  %pi_clauses = alloca [3 x %IpClause], align 8
+  %pi_clauses = alloca [4 x %IpClause], align 8
   %inv1_pid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr @.str.inv1, i64 4, i32 2)
+  %inv2_pid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr @.str.inv2, i64 4, i32 2)
   %p_np = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
   %np = load i32, ptr %p_np, align 4
   br label %pi.p1.loop
@@ -1232,7 +1239,7 @@ pi.p2.chk:
 
 pi.build:
   ; Clause 0: h(V0,V1) :- inv1(V0,V2), inv1(V2,V1).
-  %c0 = getelementptr inbounds [3 x %IpClause], ptr %pi_clauses, i32 0, i32 0
+  %c0 = getelementptr inbounds [4 x %IpClause], ptr %pi_clauses, i32 0, i32 0
   %c0_hp = getelementptr inbounds %IpClause, ptr %c0, i32 0, i32 0, i32 0
   %c0_ha = getelementptr inbounds %IpClause, ptr %c0, i32 0, i32 0, i32 1
   %c0_hv0 = getelementptr inbounds %IpClause, ptr %c0, i32 0, i32 0, i32 2, i32 0
@@ -1265,7 +1272,7 @@ pi.build:
   store i32 1, ptr %c0b1v1, align 4
 
   ; Clause 1: inv1(V0,V1) :- p1(V0,V1).
-  %c1 = getelementptr inbounds [3 x %IpClause], ptr %pi_clauses, i32 0, i32 1
+  %c1 = getelementptr inbounds [4 x %IpClause], ptr %pi_clauses, i32 0, i32 1
   %c1_hp = getelementptr inbounds %IpClause, ptr %c1, i32 0, i32 0, i32 0
   %c1_ha = getelementptr inbounds %IpClause, ptr %c1, i32 0, i32 0, i32 1
   %c1_hv0 = getelementptr inbounds %IpClause, ptr %c1, i32 0, i32 0, i32 2, i32 0
@@ -1288,7 +1295,7 @@ pi.build:
   store i32 1, ptr %c1b0v1, align 4
 
   ; Clause 2: inv1(V0,V1) :- p2(V0,V1).
-  %c2 = getelementptr inbounds [3 x %IpClause], ptr %pi_clauses, i32 0, i32 2
+  %c2 = getelementptr inbounds [4 x %IpClause], ptr %pi_clauses, i32 0, i32 2
   %c2_hp = getelementptr inbounds %IpClause, ptr %c2, i32 0, i32 0, i32 0
   %c2_ha = getelementptr inbounds %IpClause, ptr %c2, i32 0, i32 0, i32 1
   %c2_hv0 = getelementptr inbounds %IpClause, ptr %c2, i32 0, i32 0, i32 2, i32 0
@@ -1324,7 +1331,50 @@ pi.build:
   %pi_ok1 = icmp eq i32 %pi_tp, %npos
   %pi_ok2 = icmp eq i32 %pi_inc, 0
   %pi_ok = and i1 %pi_ok1, %pi_ok2
-  br i1 %pi_ok, label %pi.accept, label %pi.p2.step
+  br i1 %pi_ok, label %pi.accept, label %pi.try.lvl2
+
+pi.try.lvl2:
+  ; Multi-level PI: check if inv2(A,B) :- inv1(A,C), inv1(C,B) + 3-hop or 4-hop beats cur_tot_sz (Size: 10)
+  %lvl2_worth1 = icmp sgt i32 %cur_tot_sz, 10
+  %lvl2_worth2 = icmp eq i32 %cur_bnr, 0
+  %lvl2_worth = or i1 %lvl2_worth1, %lvl2_worth2
+  br i1 %lvl2_worth, label %pi.build.lvl2, label %pi.p2.step
+
+pi.build.lvl2:
+  ; Clause 3: inv2(V0,V1) :- inv1(V0,V2), inv1(V2,V1). (copy Clause 0 and set head pred = inv2_pid)
+  %c3 = getelementptr inbounds [4 x %IpClause], ptr %pi_clauses, i32 0, i32 3
+  call void @llvm.memcpy.p0.p0.i64(ptr %c3, ptr %c0, i64 %cl_sz, i1 false)
+  %c3_hp = getelementptr inbounds %IpClause, ptr %c3, i32 0, i32 0, i32 0
+  store i32 %inv2_pid, ptr %c3_hp, align 4
+  ; Try 3-hop: Clause 0 = h(V0,V1) :- inv2(V0,V2), inv1(V2,V1).
+  store i32 %inv2_pid, ptr %c0b0p, align 4
+  store i32 %inv1_pid, ptr %c0b1p, align 4
+  store ptr %pi_clauses, ptr %pip0, align 8
+  store i32 4, ptr %pip1, align 4
+  store i32 10, ptr %pip2, align 4
+  call void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %tres, i1 true)
+  %pi2a_tp = load i32, ptr %pi_tp_p, align 4
+  %pi2a_inc = load i32, ptr %pi_inc_p, align 4
+  %pi2a_ok1 = icmp eq i32 %pi2a_tp, %npos
+  %pi2a_ok2 = icmp eq i32 %pi2a_inc, 0
+  %pi2a_ok = and i1 %pi2a_ok1, %pi2a_ok2
+  br i1 %pi2a_ok, label %pi.accept.lvl2, label %pi.try.4hop
+
+pi.try.4hop:
+  ; Try 4-hop: Clause 0 = h(V0,V1) :- inv2(V0,V2), inv2(V2,V1).
+  store i32 %inv2_pid, ptr %c0b1p, align 4
+  call void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %tres, i1 true)
+  %pi2b_tp = load i32, ptr %pi_tp_p, align 4
+  %pi2b_inc = load i32, ptr %pi_inc_p, align 4
+  %pi2b_ok1 = icmp eq i32 %pi2b_tp, %npos
+  %pi2b_ok2 = icmp eq i32 %pi2b_inc, 0
+  %pi2b_ok = and i1 %pi2b_ok1, %pi2b_ok2
+  br i1 %pi2b_ok, label %pi.accept.lvl2, label %pi.p2.step
+
+pi.accept.lvl2:
+  %pi2_bytes = mul i64 %cl_sz, 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %best_clauses, ptr %pi_clauses, i64 %pi2_bytes, i1 false)
+  br label %final.eval
 
 pi.accept:
   %pi_bytes = mul i64 %cl_sz, 3
@@ -1340,8 +1390,8 @@ pi.p1.step:
   br label %pi.p1.loop
 
 final.eval:
-  %final_nr0 = phi i32 [ %cur_bnr, %chk.pi ], [ %cur_bnr, %pi.p1.loop ], [ 3, %pi.accept ]
-  %final_sz0 = phi i32 [ %cur_tot_sz, %chk.pi ], [ %cur_tot_sz, %pi.p1.loop ], [ 7, %pi.accept ]
+  %final_nr0 = phi i32 [ %cur_bnr, %chk.pi ], [ %cur_bnr, %pi.p1.loop ], [ 3, %pi.accept ], [ 4, %pi.accept.lvl2 ]
+  %final_sz0 = phi i32 [ %cur_tot_sz, %chk.pi ], [ %cur_tot_sz, %pi.p1.loop ], [ 7, %pi.accept ], [ 10, %pi.accept.lvl2 ]
   %ml_active = icmp sgt i32 %eff_max_lits, 0
   %ml_exceed = icmp sgt i32 %final_sz0, %eff_max_lits
   %ml_reject = and i1 %ml_active, %ml_exceed

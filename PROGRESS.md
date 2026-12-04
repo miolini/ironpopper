@@ -396,3 +396,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - Global predicate prohibition: `:- body_literal(_, P, _, _).` (safely ignoring clause-index-specific rules like `body_literal(1, empty, _, _)`)
 - Enforced all ASP constraints and generalized `max_occ` counting in `@check_pairwise_bk` (`src/gen/gen.ll`).
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 88,417 B, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 41: Magic-Value Constant Learning & Multi-Level Predicate Invention (`inv1` + `inv2`)
+- Parsed `magic_value_all.`, `magic_value_type(T).`, and `magic_value(Pred, ArgIdx).` in `src/parser/parser.ll`.
+- Implemented `@ip_kb_materialize_magic` (`src/kb/kb.ll`) to synthesize unary constant-binding predicates `c_<const>/1` from positive examples, typed columns, or predicate arguments (zero-overhead fast path when unused) and wired it into `src/loop/loop.ll`.
+- Extended `--pi` in `src/loop/loop.ll` to support **multi-level nested predicate invention** (`inv1` + `inv2`: 2-hop Size 7, 3-hop `inv2 + inv1` Size 10, and 4-hop `inv2 + inv2` Size 10), including when `max_body(2)` prevents flat synthesis.
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 91,152 B, `test_all.ll`, `test_gpu.mlir`).
