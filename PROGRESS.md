@@ -236,3 +236,6 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added `hosts/gpu/metal_runner.m` (`make metal` -> `build/ironpopper-metal`), compiling the MLIR-generated Metal shaders live onto Apple Silicon GPUs via `Metal.framework` with Unified Shared Memory (`MTLResourceStorageModeShared`).
 - Benchmarked all 3 MLIR kernels live on **Apple M2 Pro (19-core GPU, Metal 4)** vs MLIR CPU (`100% EXACT` parity): `ip_gpu_nogood_filter_batch` **69.1x** (0.95 ms), `ip_gpu_batch_eval_facts` **41.2x** (0.98 ms for 1M examples × 100k facts), `ip_gpu_bitset_score_batch` **3.7x** (3.51 ms).
 - Added `--metal` mode to `benchmarks/bench.py` and verified 10/10 exact parity across Original Popper 5.0.0, IronPopper CPU, and IronPopper Metal GPU. Updated `README.md` and `PROGRESS.md`.
+
+### 2026-12-03 — Task 23: Dedicated Pairwise Benchmark Tables in `README.md`
+- Organized `README.md` benchmarks into three dedicated comparison tables: (1) Original Popper 5.0.0 vs IronPopper CPU (`arm64` & `wasm32`), (2) Original Popper 5.0.0 vs IronPopper Metal GPU (`Apple M2 Pro`), and (3) IronPopper CPU vs IronPopper Metal GPU (both MLIR batch kernel throughput and end-to-end 10-benchmark overhead).

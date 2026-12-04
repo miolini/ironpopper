@@ -136,19 +136,15 @@ Data-parallel ILP workloads — **batch bitset gain scoring** (`ip_gpu_bitset_sc
 | **Apple Metal** (`Metal 4`) | `build/gpu/kernels.metal` / `build/ironpopper-metal` | 3.8 KB | Apple Silicon M-series Unified Memory GPU |
 | **MLIR CPU Reference** | `build/gpu/kernels.cpu.o` | 2.4 KB | Verified via `tests/unit/test_gpu_mlir.c` |
 
-**Apple M2 Pro (19-core GPU, Metal 4, Unified Memory) MLIR Kernel Throughput (`./build/ironpopper-metal --bench-kernels`):**
+## Benchmarks (Apple M2 Pro: 12-Core CPU + 19-Core Metal 4 GPU)
 
-| MLIR Kernel | Workload | MLIR CPU | Apple M2 Pro Metal GPU | GPU Speedup | Parity |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| `ip_gpu_bitset_score_batch` | 65,536 rules × 1,024 exs | 13.11 ms | **3.51 ms** | **3.7x** | 100% EXACT |
-| `ip_gpu_nogood_filter_batch` | 65,536 cands × 1,024 nogoods | 65.54 ms | **0.95 ms** | **69.1x** | 100% EXACT |
-| `ip_gpu_batch_eval_facts` | 1,000,000 exs × 100,000 facts | 40.23 ms | **0.98 ms** | **41.2x** | 100% EXACT |
+All end-to-end timings and Peak RSS memory measurements are captured via `/usr/bin/time -l` with `--timeout 45`. Every benchmark produces **100% identical scores and optimal sizes** across Native CPU (`arm64`), Zero-Import WASM (`wasm32`), and Apple Metal GPU (`Metal 4`).
 
-## Head-to-Head Parity & CPU / RAM Benchmarks vs Original Popper 5.0.0
+### 1. Original Popper 5.0.0 vs IronPopper CPU (`arm64` & `wasm32`)
 
-Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact user+sys CPU time and Maximum Resident Set Size) using `python3 benchmarks/bench.py --timeout 45`. Every single benchmark produces **bit-for-bit identical scores and optimal sizes** across Native `arm64` and zero-import `wasm32`:
+Run via `python3 benchmarks/bench.py --timeout 45`:
 
-| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
+| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper CPU `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
 | :--- | :--- | :--- | :--- | :---: |
 | `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.11 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
 | `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 850 ms / 127.7 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.8 MB / 0.18 MB | TP:3/3 FP:0 Sz:6 / 100 ms / 49.1 MB | **>80x CPU / 70.4x RAM** |
@@ -160,6 +156,48 @@ Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact u
 | `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 940 ms / 156.6 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.16 MB | TP:6/6 FP:0 Sz:7 / 110 ms / 53.6 MB | **>90x CPU / 84.2x RAM** |
 | `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,280 ms / 151.1 MB | TP:1/1 FP:0 Sz:6 / 440 ms / 1.9 MB / 0.27 MB | TP:1/1 FP:0 Sz:6 / 690 ms / 52.3 MB | **2.9x CPU / 79.2x RAM** |
 | `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 2.7 MB / 1.11 MB | TP:460/530 FP:258 Sz:8 / 3,060 ms / 53.5 MB | **>21x CPU** |
+
+### 2. Original Popper 5.0.0 vs IronPopper Metal GPU (`Apple M2 Pro`)
+
+Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.framework` device init, Unified Shared Memory arena, and runtime MSL shader compilation):
+
+| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Metal GPU (Score / Time / Peak RSS) | Speedup vs Popper | RAM Reduction vs Popper |
+| :--- | :--- | :--- | :---: | :---: |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,470 ms / 156.5 MB | TP:5/5 FP:0 Sz:7 / 20 ms / 17.7 MB | **173.5x** | **8.8x** |
+| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 920 ms / 114.6 MB | TP:3/3 FP:0 Sz:6 / 30 ms / 18.0 MB | **30.7x** | **6.4x** |
+| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 870 ms / 143.9 MB | TP:8/8 FP:0 Sz:9 / 50 ms / 18.1 MB | **17.4x** | **8.0x** |
+| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 2,330 ms / 204.1 MB | TP:1000/1000 FP:0 Sz:6 / 520 ms / 23.6 MB | **4.5x** | **8.6x** |
+| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,430 ms / 186.5 MB | TP:4/4 FP:0 Sz:7 / 30 ms / 17.9 MB | **47.7x** | **10.4x** |
+| `synthesis-contains` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:20/20 FP:0 Sz:11 / 260 ms / 18.1 MB | **>173x** | — |
+| `synthesis-finddupl` (Joint Rec) | TP:10/10 FP:0 Sz:7 / 13,250 ms / 533.3 MB | TP:10/10 FP:0 Sz:7 / 650 ms / 17.8 MB | **20.4x** | **30.0x** |
+| `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 1,040 ms / 125.9 MB | TP:6/6 FP:0 Sz:7 / 30 ms / 18.1 MB | **34.7x** | **7.0x** |
+| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,250 ms / 116.7 MB | TP:1/1 FP:0 Sz:6 / 460 ms / 18.0 MB | **2.7x** | **6.5x** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 18.7 MB | **>21x** | — |
+
+### 3. IronPopper CPU (`arm64`) vs IronPopper Metal GPU (`Apple M2 Pro`)
+
+**A. Data-Parallel MLIR Compute Kernels (`./build/ironpopper-metal --bench-kernels`)** — large-scale batch workloads (65k–1M items) executed in Apple Silicon Unified Shared Memory:
+
+| MLIR Kernel | Workload | IronPopper MLIR CPU | IronPopper Metal GPU | GPU Speedup | Parity |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `ip_gpu_nogood_filter_batch` | 65,536 cands × 1,024 nogoods | 65.54 ms | **0.95 ms** | **69.1x** | 100% EXACT |
+| `ip_gpu_batch_eval_facts` | 1,000,000 exs × 100,000 facts | 40.23 ms | **0.98 ms** | **41.2x** | 100% EXACT |
+| `ip_gpu_bitset_score_batch` | 65,536 rules × 1,024 exs | 13.11 ms | **3.51 ms** | **3.7x** | 100% EXACT |
+
+**B. End-to-End Small/Medium ILP Benchmarks (`python3 benchmarks/bench.py --metal --timeout 45`)** — shows the ~20–30 ms / ~16 MB `Metal.framework` + shader JIT initialization overhead vs the bare `no_std` CPU binary:
+
+| Benchmark | IronPopper CPU (Time / Peak RSS) | IronPopper Metal GPU Host (Time / Peak RSS) | Delta (Metal Init Overhead) | Parity |
+| :--- | :---: | :---: | :---: | :---: |
+| `kinship-pi` | **0 ms** / **1.7 MB** | 20 ms / 17.7 MB | +20 ms / +16.0 MB | 100% EXACT |
+| `kinship-ancestor` | **0 ms** / **1.8 MB** | 30 ms / 18.0 MB | +30 ms / +16.2 MB | 100% EXACT |
+| `iggp-minimal-decay-next-value` | **20 ms** / **1.9 MB** | 50 ms / 18.1 MB | +30 ms / +16.2 MB | 100% EXACT |
+| `iggp-ultimatium-goal` | **480 ms** / **7.6 MB** | 520 ms / 23.6 MB | +40 ms / +16.0 MB | 100% EXACT |
+| `synthesis-alleven` | **0 ms** / **1.8 MB** | 30 ms / 17.9 MB | +30 ms / +16.1 MB | 100% EXACT |
+| `synthesis-contains` | **220 ms** / **2.1 MB** | 260 ms / 18.1 MB | +40 ms / +16.0 MB | 100% EXACT |
+| `synthesis-finddupl` | **630 ms** / **1.9 MB** | 650 ms / 17.8 MB | +20 ms / +15.9 MB | 100% EXACT |
+| `synthesis-length` | **0 ms** / **1.8 MB** | 30 ms / 18.1 MB | +30 ms / +16.3 MB | 100% EXACT |
+| `robots-linear` | **410 ms** / **1.9 MB** | 460 ms / 18.0 MB | +50 ms / +16.1 MB | 100% EXACT |
+| `noisy-alzheimer_acetyl` | **2,030 ms** / **2.5 MB** | 2,100 ms / 18.7 MB | +70 ms / +16.2 MB | 100% EXACT |
 
 ## Usage
 
