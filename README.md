@@ -141,6 +141,13 @@ IronPopper solves **all 51 / 51** examples from the upstream [Popper 5.0.0](http
 | **Other** (`andersen`, `imdb3`) | **2 / 2** | Recursive program analysis & relational learning |
 | **Total Upstream Popper 5.0.0 Suite** | **51 / 51** | **100% pure `no_std` LLVM IR + MLIR** |
 
+### Advanced Popper & Prolog/ASP Capabilities (Beyond the 51 Benchmarks)
+
+- **Optional Bias & CLI Modes**: `non_datalog.`, `allow_singletons.`, `functional.`, `max_literals(N).`, and `--all-opt` (enumerates all tied optimal covers separated by `---`).
+- **Prolog BK Rule Extensions**: Ground constants & anonymous `_` variables, negation-as-failure (`\+`), green/red cut (`!`), unification/inequality (`=`, `\=`), comparisons (`<`, `>`, `=<`, `>=`), and `is` integer arithmetic (`+`, `-`, `*`, `//`, `mod`).
+- **Clingo ASP Integrity Constraints (`bias.pl`)**: Per-predicate cardinality limits (`:- #count{... : body_literal(C, P, A, Vars)} > K.`), pairwise mutual exclusion (`:- body_literal(C, P, _, _), body_literal(C, Q, _, _).`), and global predicate prohibition (`:- body_literal(_, P, _, _).`).
+- **Magic-Value Constant Learning & Multi-Level PI**: `magic_value(Pred, ArgIdx).`, `magic_value_type(T).`, `magic_value_all.`, and nested multi-level predicate invention (`inv1` + `inv2`).
+
 ### GPU Compute Backends via MLIR (`src/gpu/kernels.mlir`)
 
 Data-parallel ILP workloads — **batch bitset gain scoring** (`ip_gpu_bitset_score_batch`), **parallel LFF nogood signature screening** (`ip_gpu_nogood_filter_batch`), and **hash-indexed ground-example evaluation** (`ip_gpu_batch_eval_facts`) — are implemented in portable MLIR (`gpu` + `scf` + `arith` + `memref` dialects) and compiled via `make test-gpu` from a single source to:

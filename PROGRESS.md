@@ -402,3 +402,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `@ip_kb_materialize_magic` (`src/kb/kb.ll`) to synthesize unary constant-binding predicates `c_<const>/1` from positive examples, typed columns, or predicate arguments (zero-overhead fast path when unused) and wired it into `src/loop/loop.ll`.
 - Extended `--pi` in `src/loop/loop.ll` to support **multi-level nested predicate invention** (`inv1` + `inv2`: 2-hop Size 7, 3-hop `inv2 + inv1` Size 10, and 4-hop `inv2 + inv2` Size 10), including when `max_body(2)` prevents flat synthesis.
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 91,152 B, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 42: End-to-End Regression Tests for All 4 Advanced Gaps (16 Tests) & Final Clean Verification
+- Fixed two subtle edge cases caught by the new tests:
+  - Preserved equal-size optimal ties in `@ip_combiner_add_rule` (`src/combiner/combiner.ll`) when `--all-opt` is active (`is_rec & 2`).
+  - Added binary arg0-bound KB fact binding (`kb.try.bin`) in `@eval_func_body` (`src/tester/tester.ll`) for nested multi-level PI evaluation (`inv2 -> inv1 -> mother/father`).
+- Expanded `tests/unit/test_all.ll` from 10 to **16 end-to-end LLVM IR tests**, adding `non_datalog`, `all_opt` + `max_literals(1)`, `prolog_bk` (`\+` NAF, `!` red cut, `=`, `is +`), `asp` (`:- body_literal(_,p,_,_).`), `magic` (`magic_value(has,1).`), and `pi2` (multi-level `inv1`+`inv2` greatgrandparent Size 10).
+- Updated `README.md` with the advanced Popper/Prolog/ASP capabilities section.
+- Verified `make clean && make all test`: all 14 `no_std` core `.ll` modules (`opt -passes=verify`), zero-import `wasm32` (`91,396 B`), 100% LLVM IR CLI, MLIR GPU SPIR-V / NVPTX `sm_80` / AMDGPU `gfx1100`, `test_gpu.mlir`, and all 16 tests in `test_all.ll` PASS. Confirmed `git ls-files` contains exclusively `.ll`, `.mlir`, `Makefile`, `.gitignore`, and `.md` files.

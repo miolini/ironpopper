@@ -124,7 +124,11 @@ dom.body:
   %r = getelementptr inbounds %IpCandRule, ptr %arr, i32 %i
   %p_rsz = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 1
   %rsz = load i32, ptr %p_rsz, align 4
-  %sz_ok = icmp sle i32 %rsz, %size
+  %keep_t_b = and i32 %is_rec, 2
+  %keep_ties = icmp ne i32 %keep_t_b, 0
+  %sz_le = icmp sle i32 %rsz, %size
+  %sz_lt = icmp slt i32 %rsz, %size
+  %sz_ok = select i1 %keep_ties, i1 %sz_lt, i1 %sz_le
   br i1 %sz_ok, label %dom.chk.pos, label %dom.step
 
 dom.chk.pos:

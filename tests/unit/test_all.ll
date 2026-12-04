@@ -72,7 +72,37 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 @jn_bk   = private unnamed_addr constant [56 x i8]  c"p(a,x).\0Ap(c,y).\0Aq(x,b).\0Aq(y,d).\0Ar(a).\0Ar(c).\0As(b).\0As(d).\0A"
 @jn_bias = private unnamed_addr constant [106 x i8] c"max_body(2).\0Amax_vars(3).\0Ahead_pred(f,2).\0Abody_pred(p,2).\0Abody_pred(q,2).\0Abody_pred(r,1).\0Abody_pred(s,1).\0A"
 
-@msg_pass = private unnamed_addr constant [112 x i8] c"test_all (100%% LLVM IR): PASS (arena, bitset, PI, rec, robots, bk_rules, droplast, filter, noisy_rec, joiner)\0A\00"
+; Test 9: non_datalog.
+@nd_exs  = private unnamed_addr constant [39 x i8]  c"pos(f(a,x)).\0Apos(f(a,y)).\0Aneg(f(b,x)).\0A"
+@nd_bk   = private unnamed_addr constant [9 x i8]   c"good(a).\0A"
+@nd_bias = private unnamed_addr constant [48 x i8]  c"non_datalog.\0Ahead_pred(f,2).\0Abody_pred(good,1).\0A"
+
+; Test 10: --all-opt & max_literals(1).
+@ao_exs  = private unnamed_addr constant [26 x i8]  c"pos(f(a,b)).\0Aneg(f(b,a)).\0A"
+@ao_bk   = private unnamed_addr constant [16 x i8]  c"p(a,b).\0Aq(a,b).\0A"
+@ao_bias = private unnamed_addr constant [48 x i8]  c"head_pred(f,2).\0Abody_pred(p,2).\0Abody_pred(q,2).\0A"
+@ml_bias = private unnamed_addr constant [49 x i8]  c"max_literals(1).\0Ahead_pred(f,2).\0Abody_pred(p,2).\0A"
+
+; Test 11: Prolog BK extensions (\+ NAF, ! red cut, =, is arithmetic)
+@pb_exs  = private unnamed_addr constant [68 x i8]  c"pos(f(a,m1)).\0Apos(f(b,f2)).\0Apos(f(c,2)).\0Aneg(f(a,f1)).\0Aneg(f(c,3)).\0A"
+@pb_bk   = private unnamed_addr constant [192 x i8] c"person(a).\0Aperson(b).\0Amother(a,m1).\0Afather(a,f1).\0Afather(b,f2).\0Anum(c,1).\0Aonly_m(X,Y) :- mother(X,Z), !, Y = Z.\0Aonly_m(X,Y) :- \5C+ mother(X,_), father(X,Y).\0Aplus1(X,Y) :- num(X,N), Y is N + 1.\0A"
+@pb_bias = private unnamed_addr constant [57 x i8]  c"head_pred(f,2).\0Abody_pred(only_m,2).\0Abody_pred(plus1,2).\0A"
+
+; Test 12: Clingo ASP integrity constraint in bias.pl
+@asp_bk   = private unnamed_addr constant [8 x i8]  c"p(a,b).\0A"
+@asp_bias = private unnamed_addr constant [58 x i8] c"head_pred(f,2).\0Abody_pred(p,2).\0A:- body_literal(_,p,_,_).\0A"
+
+; Test 13: magic_value constant learning
+@mg_exs  = private unnamed_addr constant [62 x i8]  c"pos(f(a,red)).\0Apos(f(b,red)).\0Aneg(f(a,blue)).\0Aneg(f(b,blue)).\0A"
+@mg_bk   = private unnamed_addr constant [50 x i8]  c"has(a,red).\0Ahas(b,red).\0Ahas(a,blue).\0Ahas(b,blue).\0A"
+@mg_bias = private unnamed_addr constant [54 x i8]  c"head_pred(f,2).\0Abody_pred(has,2).\0Amagic_value(has,1).\0A"
+
+; Test 14: Multi-level PI (inv1 + inv2, 3-hop greatgrandparent, Size: 10)
+@pi2_exs  = private unnamed_addr constant [60 x i8] c"pos(ggp(a,d)).\0Apos(ggp(b,e)).\0Aneg(ggp(a,c)).\0Aneg(ggp(d,a)).\0A"
+@pi2_bk   = private unnamed_addr constant [52 x i8] c"mother(a,b).\0Afather(b,c).\0Amother(c,d).\0Afather(d,e).\0A"
+@pi2_bias = private unnamed_addr constant [97 x i8] c"max_vars(3).\0Amax_body(2).\0Ahead_pred(ggp,2).\0Abody_pred(mother,2).\0Abody_pred(father,2).\0Aenable_pi.\0A"
+
+@msg_pass = private unnamed_addr constant [172 x i8] c"test_all (100%% LLVM IR): PASS (16 tests: arena, bitset, PI, rec, robots, bk_rules, droplast, filter, noisy_rec, joiner, non_datalog, all_opt, prolog_bk, asp, magic, pi2)\0A\00"
 @msg_fail = private unnamed_addr constant [33 x i8] c"test_all (LLVM IR): FAIL at #%d\0A\00"
 
 define i32 @main() {
@@ -264,7 +294,110 @@ t.joiner:
   %jn_o3 = icmp eq i32 %fp8, 0
   %jn_a = and i1 %jn_o1, %jn_o2
   %jn_ok = and i1 %jn_a, %jn_o3
-  br i1 %jn_ok, label %pass, label %fail.10
+  br i1 %jn_ok, label %t.non_datalog, label %fail.10
+
+  ; ---- 10. Test non_datalog. (TP:2, FP:0, Size:2) ----
+t.non_datalog:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_nd = call i32 @ip_solve(ptr @nd_exs, i64 39, ptr @nd_bk, i64 9, ptr @nd_bias, i64 48,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp9 = load i32, ptr %p_tp1, align 4
+  %fp9 = load i32, ptr %p_fp1, align 4
+  %sz9 = load i32, ptr %p_sz1, align 4
+  %nd_o1 = icmp eq i32 %rc_nd, 0
+  %nd_o2 = icmp eq i32 %tp9, 2
+  %nd_o3 = icmp eq i32 %fp9, 0
+  %nd_o4 = icmp eq i32 %sz9, 2
+  %nd_a = and i1 %nd_o1, %nd_o2
+  %nd_b = and i1 %nd_o3, %nd_o4
+  %nd_ok = and i1 %nd_a, %nd_b
+  br i1 %nd_ok, label %t.allopt, label %fail.11
+
+  ; ---- 11. Test --all-opt & max_literals(1). ----
+t.allopt:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  store i32 2, ptr %p_sf, align 4 ; flags = 2 (--all-opt)
+  %rc_ao = call i32 @ip_solve(ptr @ao_exs, i64 26, ptr @ao_bk, i64 16, ptr @ao_bias, i64 48,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %p_olen = getelementptr inbounds %IpResult, ptr %res, i32 0, i32 8
+  %olen_ao = load i64, ptr %p_olen, align 8
+  %ao_ok1 = icmp eq i32 %rc_ao, 0
+  %ao_ok2 = icmp ugt i64 %olen_ao, 30 ; 2 solutions separated by "---\n"
+  %ao_ok = and i1 %ao_ok1, %ao_ok2
+  br i1 %ao_ok, label %t.max_lits, label %fail.12
+
+t.max_lits:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_ml = call i32 @ip_solve(ptr @ao_exs, i64 26, ptr @ao_bk, i64 16, ptr @ml_bias, i64 49,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %ml_ok = icmp eq i32 %rc_ml, 5 ; IP_ERR_UNSAT because min size is 2 > max_literals(1)
+  br i1 %ml_ok, label %t.prolog_bk, label %fail.12
+
+  ; ---- 12. Test Prolog BK extensions (\+ NAF, ! cut, =, is arithmetic) ----
+t.prolog_bk:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_pb = call i32 @ip_solve(ptr @pb_exs, i64 68, ptr @pb_bk, i64 192, ptr @pb_bias, i64 57,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp10 = load i32, ptr %p_tp1, align 4
+  %fp10 = load i32, ptr %p_fp1, align 4
+  %sz10 = load i32, ptr %p_sz1, align 4
+  %pb_o1 = icmp eq i32 %rc_pb, 0
+  %pb_o2 = icmp eq i32 %tp10, 3
+  %pb_o3 = icmp eq i32 %fp10, 0
+  %pb_o4 = icmp eq i32 %sz10, 4
+  %pb_a = and i1 %pb_o1, %pb_o2
+  %pb_b = and i1 %pb_o3, %pb_o4
+  %pb_ok = and i1 %pb_a, %pb_b
+  br i1 %pb_ok, label %t.asp_cons, label %fail.13
+
+  ; ---- 13. Test Clingo ASP integrity constraints in bias.pl ----
+t.asp_cons:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_asp = call i32 @ip_solve(ptr @ao_exs, i64 26, ptr @asp_bk, i64 8, ptr @asp_bias, i64 58,
+                               ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %asp_ok = icmp eq i32 %rc_asp, 5 ; p is forbidden by :- body_literal(_,p,_,_).
+  br i1 %asp_ok, label %t.magic_val, label %fail.14
+
+  ; ---- 14. Test magic_value constant learning (TP:2, FP:0, Size:3) ----
+t.magic_val:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_mg = call i32 @ip_solve(ptr @mg_exs, i64 62, ptr @mg_bk, i64 50, ptr @mg_bias, i64 54,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp11 = load i32, ptr %p_tp1, align 4
+  %fp11 = load i32, ptr %p_fp1, align 4
+  %sz11 = load i32, ptr %p_sz1, align 4
+  %mg_o1 = icmp eq i32 %rc_mg, 0
+  %mg_o2 = icmp eq i32 %tp11, 2
+  %mg_o3 = icmp eq i32 %fp11, 0
+  %mg_o4 = icmp eq i32 %sz11, 3
+  %mg_a = and i1 %mg_o1, %mg_o2
+  %mg_b = and i1 %mg_o3, %mg_o4
+  %mg_ok = and i1 %mg_a, %mg_b
+  br i1 %mg_ok, label %t.pi_lvl2, label %fail.15
+
+  ; ---- 15. Test Multi-level PI (inv1 + inv2, greatgrandparent, TP:2, FP:0, Size:10) ----
+t.pi_lvl2:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_pi2 = call i32 @ip_solve(ptr @pi2_exs, i64 60, ptr @pi2_bk, i64 52, ptr @pi2_bias, i64 97,
+                               ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp12 = load i32, ptr %p_tp1, align 4
+  %fp12 = load i32, ptr %p_fp1, align 4
+  %sz12 = load i32, ptr %p_sz1, align 4
+  %pi2_o1 = icmp eq i32 %rc_pi2, 0
+  %pi2_o2 = icmp eq i32 %tp12, 2
+  %pi2_o3 = icmp eq i32 %fp12, 0
+  %pi2_o4 = icmp eq i32 %sz12, 10
+  %pi2_a = and i1 %pi2_o1, %pi2_o2
+  %pi2_b = and i1 %pi2_o3, %pi2_o4
+  %pi2_ok = and i1 %pi2_a, %pi2_b
+  br i1 %pi2_ok, label %pass, label %fail.16
 
 pass:
   %pp = call i32 (ptr, ...) @printf(ptr @msg_pass)
@@ -302,4 +435,22 @@ fail.9:
 fail.10:
   %pf10 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 10)
   ret i32 10
+fail.11:
+  %pf11 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 11)
+  ret i32 11
+fail.12:
+  %pf12 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 12)
+  ret i32 12
+fail.13:
+  %pf13 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 13)
+  ret i32 13
+fail.14:
+  %pf14 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 14)
+  ret i32 14
+fail.15:
+  %pf15 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 15)
+  ret i32 15
+fail.16:
+  %pf16 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 16)
+  ret i32 16
 }

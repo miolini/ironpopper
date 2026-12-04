@@ -1450,9 +1450,55 @@ do.kb:
   br i1 %all_b, label %kb.chk, label %kb.try.unary
 
 kb.try.unary:
-  ; Support unbound unary KB facts (e.g. empty([]), zero(0), one(1) when defined as facts in bk.pl!)
+  ; Support unbound unary KB facts (e.g. empty([])) and binary arg0-bound KB facts (e.g. mother(a, V2) in nested PI!)
   %is_u_kb = icmp eq i32 %ar, 1
-  br i1 %is_u_kb, label %kb.u.init, label %ret.false
+  br i1 %is_u_kb, label %kb.u.init, label %kb.try.bin
+
+kb.try.bin:
+  %is_b_kb = icmp eq i32 %ar, 2
+  %b_a0_b = icmp eq i32 %lbm, 1
+  %can_bin = and i1 %is_b_kb, %b_a0_b
+  br i1 %can_bin, label %kb.b.init, label %ret.false
+
+kb.b.init:
+  %pinfo_b = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_fa_b = getelementptr inbounds %IpPredInfo, ptr %pinfo_b, i32 0, i32 10
+  %p_an_b = getelementptr inbounds %IpPredInfo, ptr %pinfo_b, i32 0, i32 16
+  %fa_b = load ptr, ptr %p_fa_b, align 8
+  %an_b = load ptr, ptr %p_an_b, align 8
+  %ga0_b = load i32, ptr %gargs, align 4
+  %fidx0_b = call i32 @ip_kb_arg0_bucket(ptr %kb, i32 %pid, i32 %ga0_b)
+  %p_bv1_f = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %bv1_f = load i32, ptr %p_bv1_f, align 4
+  %bv1_bit = shl i32 1, %bv1_f
+  %nbm_b2 = or i32 %bm, %bv1_bit
+  %p_be1 = getelementptr inbounds i32, ptr %env, i32 %bv1_f
+  br label %kb.b.loop
+
+kb.b.loop:
+  %bfi = phi i32 [ %fidx0_b, %kb.b.init ], [ %bfi.next, %kb.b.step ]
+  %bhas = icmp sge i32 %bfi, 0
+  br i1 %bhas, label %kb.b.chk, label %ret.false
+
+kb.b.chk:
+  %boff = shl i32 %bfi, 1
+  %p_bf0 = getelementptr inbounds i32, ptr %fa_b, i32 %boff
+  %bf0 = load i32, ptr %p_bf0, align 4
+  %bm0 = icmp eq i32 %bf0, %ga0_b
+  br i1 %bm0, label %kb.b.try, label %kb.b.step
+
+kb.b.try:
+  %boff1 = or i32 %boff, 1
+  %p_bf1 = getelementptr inbounds i32, ptr %fa_b, i32 %boff1
+  %bf1 = load i32, ptr %p_bf1, align 4
+  store i32 %bf1, ptr %p_be1, align 4
+  %ok_b2 = call i1 @eval_func_body(ptr %kb, ptr %prog, ptr %rc, ptr %env, i32 %nbm_b2, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_b2, label %ret.true, label %kb.b.step
+
+kb.b.step:
+  %p_bn = getelementptr inbounds i32, ptr %an_b, i32 %bfi
+  %bfi.next = load i32, ptr %p_bn, align 4
+  br label %kb.b.loop
 
 kb.u.init:
   %pinfo_u = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)

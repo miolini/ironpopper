@@ -900,7 +900,8 @@ nl.chk.func:
   br i1 %is_fn_ok, label %nl.comb.add, label %lff.next.keep
 
 nl.comb.add:
-  %added = call i32 @ip_combiner_add_rule(ptr %comb, ptr %cand_cl, i32 %rsize, i32 %tp, i32 0, i32 %is_rec_i, ptr %tmp_pbs, ptr %tmp_nbs, i1 false)
+  %add_rec_fl = select i1 %use_allopt, i32 2, i32 %is_rec_i
+  %added = call i32 @ip_combiner_add_rule(ptr %comb, ptr %cand_cl, i32 %rsize, i32 %tp, i32 0, i32 %add_rec_fl, ptr %tmp_pbs, ptr %tmp_nbs, i1 false)
   %did_add = icmp sgt i32 %added, 0
   br i1 %did_add, label %nl.solve, label %lff.next.keep
 
