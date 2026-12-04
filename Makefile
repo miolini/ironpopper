@@ -25,7 +25,7 @@ CLI_BIN     := $(BUILD_DIR)/ironpopper
 
 OPT_LEVEL ?= -O2
 
-.PHONY: all verify native wasm cli test clean
+.PHONY: all verify native wasm cli gpu test-gpu test clean
 
 all: verify native wasm
 
@@ -72,8 +72,29 @@ $(CLI_BIN): $(NATIVE_OBJ) hosts/posix/ironpopper.c
 
 cli: $(CLI_BIN)
 
-# Unit test runner
-UNIT_TESTS := $(sort $(wildcard tests/unit/test_*.c))
+# MLIR GPU backend (SPIR-V, NVIDIA CUDA PTX, AMD ROCm GCN, + MLIR CPU reference)
+GPU_DIR     := $(BUILD_DIR)/gpu
+GPU_MLIR    := src/gpu/kernels.mlir
+GPU_SPV     := $(GPU_DIR)/kernels.spv
+GPU_PTX     := $(GPU_DIR)/kernels.ptx
+GPU_AMDGPU  := $(GPU_DIR)/kernels.amdgpu.s
+GPU_CPU_OBJ := $(GPU_DIR)/kernels.cpu.o
+
+$(GPU_CPU_OBJ) $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU): $(GPU_MLIR) src/gpu/build_gpu.py
+	python3 src/gpu/build_gpu.py --llvm-bin $(LLVM_BIN) --src $(GPU_MLIR) --out-dir $(GPU_DIR)
+
+gpu: $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_CPU_OBJ)
+
+$(TEST_DIR)/test_gpu_mlir: tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ)
+	@mkdir -p $(TEST_DIR)
+	$(CC) -O1 -g -Wall -Wextra -Ihosts/gpu tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ) -o $@
+
+test-gpu: gpu $(TEST_DIR)/test_gpu_mlir
+	@echo "=== Running $(TEST_DIR)/test_gpu_mlir ==="
+	$(TEST_DIR)/test_gpu_mlir
+
+# Unit test runner (core no_std LLVM IR tests)
+UNIT_TESTS := $(filter-out tests/unit/test_gpu_mlir.c,$(sort $(wildcard tests/unit/test_*.c)))
 UNIT_BINS  := $(patsubst tests/unit/%.c,$(TEST_DIR)/%,$(UNIT_TESTS))
 
 $(TEST_DIR)/%: tests/unit/%.c $(NATIVE_OBJ)

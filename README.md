@@ -124,6 +124,17 @@ All 14 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile c
 | `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 81 KB |
 | `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 75 KB |
 
+### GPU Compute Backends via MLIR (`src/gpu/kernels.mlir`)
+
+Data-parallel ILP workloads — **batch bitset gain scoring** (`ip_gpu_bitset_score_batch`), **parallel LFF nogood signature screening** (`ip_gpu_nogood_filter_batch`), and **hash-indexed ground-example evaluation** (`ip_gpu_batch_eval_facts`) — are implemented in portable MLIR (`gpu` + `scf` + `arith` + `memref` dialects) and compiled via `make test-gpu` from a single source to:
+
+| GPU Backend | Artifact | Size | Runtime Ecosystem |
+| :--- | :--- | :---: | :--- |
+| **SPIR-V** (`v1.3`, `GLCompute`) | `build/gpu/kernels.spv` | 8.6 KB | Vulkan, OpenCL, WebGPU, Metal (MoltenVK) |
+| **NVIDIA CUDA PTX** (`sm_80`) | `build/gpu/kernels.ptx` | 19.1 KB | CUDA Driver API (Ampere / Ada / Hopper / Blackwell) |
+| **AMD ROCm AMDGPU** (`gfx1100`) | `build/gpu/kernels.amdgpu.s` | 48.1 KB | ROCm / HIP (RDNA 3 / CDNA) |
+| **MLIR CPU Reference** | `build/gpu/kernels.cpu.o` | 2.4 KB | Verified via `tests/unit/test_gpu_mlir.c` |
+
 ## Head-to-Head Parity & CPU / RAM Benchmarks vs Original Popper 5.0.0
 
 Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact user+sys CPU time and Maximum Resident Set Size) using `python3 benchmarks/bench.py --timeout 45`. Every single benchmark produces **bit-for-bit identical scores and optimal sizes** across Native `arm64` and zero-import `wasm32`:
@@ -145,6 +156,7 @@ Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact u
 
 ```bash
 make test cli wasm                                  # Verify 14 IR modules, run 10 unit tests, build native CLI & WASM
+make test-gpu                                       # Compile MLIR GPU kernels (SPIR-V, PTX, AMDGPU, CPU ref) & test
 ./build/ironpopper --stats <problem_dir>            # Run native CLI
 ./build/ironpopper --noisy <problem_dir>            # Noisy MDL mode
 ./build/ironpopper -j -r --pi --timeout 30 <dir>    # Joiner, recursion, PI, wall-clock timeout

@@ -221,3 +221,12 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - Made `@ip_rec_init` lazy (only when `allow_rec != 0`) and `@ip_joiner_init` lazy (only when `-j` is enabled) in `src/loop/loop.ll`, and reduced initial `prune`/`combiner` capacities to 64 (auto-growing).
   - Arena memory reductions: `kinship-pi` **0.95 MB -> 0.11 MB (8.6x smaller)**, `synthesis-alleven` **0.95 MB -> 0.16 MB (5.9x smaller)**, `robots-linear` **1.20 MB -> 0.27 MB (4.4x smaller)**, `noisy-alzheimer_acetyl` **2.23 MB -> 1.11 MB (2.0x smaller)**.
 - Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`66,494 bytes`), 10/10 unit tests PASS, and 10/10 bit-for-bit Native vs WASM benchmark parity.
+
+### 2026-12-03 — Task 21: Portable GPU Compute Backend via MLIR (`src/gpu/kernels.mlir`)
+- Implemented 3 portable data-parallel ILP compute kernels in `src/gpu/kernels.mlir` (`gpu` + `scf` + `arith` + `memref` dialects):
+  - `ip_gpu_bitset_score_batch`: parallel combiner/joiner bitset popcount (`new_tp`, `fp`, `mdl_gain`) using branchless 32-bit SWAR popcount.
+  - `ip_gpu_nogood_filter_batch`: parallel LFF nogood signature screening (`pred_mask`, `hv_sig`, `num_body`).
+  - `ip_gpu_batch_eval_facts`: parallel ground-example FNV-1a hash-bucket lookup matching `src/kb/kb.ll`.
+- Added MLIR GPU compiler driver (`src/gpu/build_gpu.py`), C-ABI host header (`hosts/gpu/ironpopper_gpu.h`), execution test (`tests/unit/test_gpu_mlir.c`), and `make gpu` / `make test-gpu` targets in `Makefile`.
+- Verified single-source compilation to **SPIR-V** (`build/gpu/kernels.spv`, 8,616 bytes, roundtrip deserialized), **NVIDIA CUDA PTX** (`build/gpu/kernels.ptx`, 19,079 bytes, `sm_80`), **AMD ROCm AMDGPU** (`build/gpu/kernels.amdgpu.s`, 48,145 bytes, `gfx1100`), and **MLIR CPU Reference** (`build/gpu/kernels.cpu.o`, 2,448 bytes) with `test_gpu_mlir: PASS`.
+- Verified zero regressions across all 14 `no_std` core LLVM IR modules, zero-import `wasm32`, and all 10 core unit tests.
