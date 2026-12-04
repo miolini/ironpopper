@@ -231,4 +231,41 @@ int32_t ip_gen_init(IpGenState *gen, IpKB *kb, const IpBkCons *bkcons,
 bool    ip_gen_next_clause(IpGenState *gen, IpKB *kb, const IpBkCons *bkcons,
                            const IpPruneStore *prune, IpClause *out_clause);
 
+/* Top-Level Solver API (src/loop/loop.ll) */
+typedef struct {
+    int32_t max_vars;
+    int32_t max_body;
+    int32_t max_rules;
+    int32_t noisy;
+    int32_t enable_recursion;
+    int32_t enable_pi;
+    int32_t max_literals;
+    int32_t timeout_steps;
+    int32_t verbosity;
+    int32_t flags;
+} IpSettings;
+
+typedef struct {
+    int32_t  status;
+    int32_t  tp;
+    int32_t  fn;
+    int32_t  tn;
+    int32_t  fp;
+    int32_t  prog_size;
+    int32_t  num_rules;
+    int32_t  total_programs;
+    uint64_t out_len;
+    uint64_t arena_peak;
+} IpResult;
+
+int32_t ip_solve(
+    const uint8_t *exs_ptr,  uint64_t exs_len,
+    const uint8_t *bk_ptr,   uint64_t bk_len,
+    const uint8_t *bias_ptr, uint64_t bias_len,
+    const IpSettings *settings,
+    uint8_t *arena_ptr,      uint64_t arena_cap,
+    uint8_t *out_ptr,        uint64_t out_cap,
+    IpResult *result
+);
+
 #endif /* IRONPOPPER_H */

@@ -27,10 +27,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] BK constraint discovery (`bkcons.ll`: empty, irreflexive, asymmetric, symmetric, functional, unary disjointness)
   - [x] Self-contained `no_std` iterative-deepening hypothesis generator (`gen.ll` with type checking, canonical variable ordering, Datalog connectedness, and incremental pruning)
   - [x] Failure constraint store & head-preserving theta-subsumption (`prune.ll` with 64-bit signature fast-reject)
-- [ ] **M5: Combiner, Joiner & Main LFF Loop (`src/combiner/`, `src/loop/`)**
-  - [ ] Noiseless minimal-size set-cover combiner (`combiner_size.ll`)
-  - [ ] Noisy MDL combiner (`combiner_mdl.ll`)
-  - [ ] Main Learning-From-Failures loop & C-ABI (`@ip_solve`)
+- [x] **M5: Combiner, Joiner & Main LFF Loop (`src/combiner/`, `src/loop/`)**
+  - [x] Noiseless minimal-size set-cover combiner (`combiner.ll`: exact MRV branch-and-bound + dominance pruning)
+  - [x] Noisy MDL combiner (`combiner.ll`: marginal MDL gain minimization)
+  - [x] Main Learning-From-Failures loop, recursive pool minimization, PI compression, Prolog formatter & C-ABI (`@ip_solve` in `loop.ll`)
 - [ ] **M6: Multi-Target Hosts & End-to-End Benchmarks (`hosts/`, `tests/`)**
   - [ ] End-to-end `grandparent` and classic Popper benchmarks
   - [ ] Recursive hypotheses (`gen_rec.ll`) & predicate invention (`gen_pi.ll`)
@@ -80,3 +80,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/gen/gen.ll`: explicit-stack iterative-deepening DFS clause generator with typed literal pool, canonical variable symmetry breaking, pairwise BK constraint pruning, Datalog head-connectedness check, and incremental LFF nogood pruning.
 - Verified all 9 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`build/ironpopper_core.wasm`, 31,392 bytes), and `tests/unit/test_m4.c` PASS.
 - Next up: M5 — Exact Branch-and-Bound Combiner (`src/combiner/combiner.ll`) and Main Popper LFF Loop + Formatter (`src/loop/loop.ll`).
+
+### 2026-12-03 — Task 8: Combiner & Main LFF Loop (`src/combiner/combiner.ll`, `src/loop/loop.ll`)
+- Implemented `src/combiner/combiner.ll`: exact MRV Branch-and-Bound minimum-size set-cover combiner (noiseless) with bitset dominance pruning, and noisy MDL marginal-gain combiner.
+- Implemented `src/loop/loop.ll`: complete Learning-From-Failures (LFF) main loop (`@ip_solve`), optimal stopping, recursive base+recursive rule pool with greedy redundant-rule minimization, Predicate Invention (PI) compression, and zero-`libc` Prolog hypothesis formatter (`@ip_format_program`).
+- Verified all 11 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`build/ironpopper_core.wasm`, 37,979 bytes), and end-to-end `tests/unit/test_solve.c` PASS (both PI `grandparent` size 7 and recursive `ancestor` size 7).
+- Next up: M6 — POSIX CLI host (`hosts/posix/ironpopper.c`), WebAssembly runner (`hosts/wasm/run_wasm.mjs`), 100% parity testing across real Popper benchmarks, and CPU/RAM benchmarking vs original Popper.
