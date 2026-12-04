@@ -507,11 +507,18 @@ static int run_ooc_gpu_benchmark(id<MTLDevice> device, id<MTLLibrary> lib,
         bk[b] = (int32_t)i;
     }
 
-    /* Fixed-size RAM-bounded Metal staging buffers (reused across all chunks) */
-    id<MTLBuffer> b_ex_chunk  = [device newBufferWithLength:(size_t)(chunk_exs * AR * 4ULL) options:MTLResourceStorageModeShared];
-    id<MTLBuffer> b_out_chunk = [device newBufferWithLength:(size_t)(chunk_exs * 4ULL)      options:MTLResourceStorageModeShared];
-    int32_t *ex_win  = (int32_t *)[b_ex_chunk contents];
-    int32_t *out_win = (int32_t *)[b_out_chunk contents];
+    /* Double-buffered (ping-pong) fixed-size RAM-bounded Metal staging buffers.
+     * Overlaps NVMe disk pread/pwrite on CPU with asynchronous Metal GPU compute! */
+    id<MTLBuffer> b_ex[2]  = {
+        [device newBufferWithLength:(size_t)(chunk_exs * AR * 4ULL) options:MTLResourceStorageModeShared],
+        [device newBufferWithLength:(size_t)(chunk_exs * AR * 4ULL) options:MTLResourceStorageModeShared]
+    };
+    id<MTLBuffer> b_out[2] = {
+        [device newBufferWithLength:(size_t)(chunk_exs * 4ULL)      options:MTLResourceStorageModeShared],
+        [device newBufferWithLength:(size_t)(chunk_exs * 4ULL)      options:MTLResourceStorageModeShared]
+    };
+    int32_t *ex_win[2]  = { (int32_t *)[b_ex[0] contents],  (int32_t *)[b_ex[1] contents]  };
+    int32_t *out_win[2] = { (int32_t *)[b_out[0] contents], (int32_t *)[b_out[1] contents] };
 
     /* Populate disk-backed file in streaming chunks via pwrite (0 page-cache bloat) */
     uint64_t expected_hits = 0;
@@ -521,32 +528,53 @@ static int run_ooc_gpu_benchmark(id<MTLDevice> device, id<MTLLibrary> lib,
             uint64_t g = off + i;
             if ((g & 3ULL) == 0ULL) {
                 uint32_t src = (uint32_t)(g % NF);
-                ex_win[i * 2 + 0] = fa[src * 2 + 0];
-                ex_win[i * 2 + 1] = fa[src * 2 + 1];
+                ex_win[0][i * 2 + 0] = fa[src * 2 + 0];
+                ex_win[0][i * 2 + 1] = fa[src * 2 + 1];
                 expected_hits++;
             } else {
-                ex_win[i * 2 + 0] = -1 - (int32_t)(g & 0x7FFF);
-                ex_win[i * 2 + 1] = -1;
+                ex_win[0][i * 2 + 0] = -1 - (int32_t)(g & 0x7FFF);
+                ex_win[0][i * 2 + 1] = -1;
             }
         }
         size_t nbytes = (size_t)(cnt * AR * 4ULL);
-        if (pwrite(fd, ex_win, nbytes, (off_t)(off * AR * 4ULL)) != (ssize_t)nbytes) {
+        if (pwrite(fd, ex_win[0], nbytes, (off_t)(off * AR * 4ULL)) != (ssize_t)nbytes) {
             fprintf(stderr, "Error: pwrite failed\n");
             close(fd);
             return 1;
         }
     }
 
-    /* Stream chunks from disk (pread) -> fixed Metal GPU window -> disk (pwrite) */
+    /* Double-buffered async stream: overlap disk pread(c+1) with GPU compute(c) */
     double wall_t0 = now_ms();
     double gpu_ms_total = 0.0;
     uint64_t actual_hits = 0;
-    uint32_t num_chunks = 0;
+    uint32_t num_chunks = (uint32_t)((total_exs + chunk_exs - 1ULL) / chunk_exs);
 
-    for (uint64_t off = 0; off < total_exs; off += chunk_exs) {
+    id<MTLCommandBuffer> pending_cb[2] = { nil, nil };
+    uint64_t pending_off[2] = { 0, 0 };
+    uint32_t pending_cnt[2] = { 0, 0 };
+
+    for (uint32_t c = 0; c < num_chunks; c++) {
+        int slot = (int)(c & 1u);
+        /* Wait for previous chunk in this slot (c - 2) and flush its output to disk */
+        if (pending_cb[slot] != nil) {
+            [pending_cb[slot] waitUntilCompleted];
+            gpu_ms_total += ([pending_cb[slot] GPUEndTime] - [pending_cb[slot] GPUStartTime]) * 1000.0;
+            uint32_t pcnt = pending_cnt[slot];
+            for (uint32_t i = 0; i < pcnt; i++) actual_hits += (uint64_t)out_win[slot][i];
+            size_t out_bytes = (size_t)pcnt * 4ULL;
+            if (pwrite(fd, out_win[slot], out_bytes, (off_t)(ex_disk_bytes + pending_off[slot] * 4ULL)) != (ssize_t)out_bytes) {
+                fprintf(stderr, "Error: pwrite out failed\n");
+                close(fd);
+                return 1;
+            }
+            pending_cb[slot] = nil;
+        }
+
+        uint64_t off = (uint64_t)c * chunk_exs;
         uint32_t cnt = (uint32_t)((off + chunk_exs <= total_exs) ? chunk_exs : (total_exs - off));
         size_t in_bytes = (size_t)cnt * AR * 4ULL;
-        if (pread(fd, ex_win, in_bytes, (off_t)(off * AR * 4ULL)) != (ssize_t)in_bytes) {
+        if (pread(fd, ex_win[slot], in_bytes, (off_t)(off * AR * 4ULL)) != (ssize_t)in_bytes) {
             fprintf(stderr, "Error: pread failed\n");
             close(fd);
             return 1;
@@ -556,26 +584,36 @@ static int run_ooc_gpu_benchmark(id<MTLDevice> device, id<MTLLibrary> lib,
         id<MTLCommandBuffer> cb = [queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
         [enc setComputePipelineState:pso_facts];
-        [enc setBuffer:b_ex_chunk  offset:0 atIndex:0];
+        [enc setBuffer:b_ex[slot]  offset:0 atIndex:0];
         [enc setBuffer:b_fa        offset:0 atIndex:1];
         [enc setBuffer:b_bk        offset:0 atIndex:2];
         [enc setBuffer:b_nx        offset:0 atIndex:3];
-        [enc setBuffer:b_out_chunk offset:0 atIndex:4];
+        [enc setBuffer:b_out[slot] offset:0 atIndex:4];
         [enc setBytes:&params length:sizeof(params) atIndex:5];
         [enc dispatchThreads:MTLSizeMake(cnt, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
         [enc endEncoding];
-        [cb commit];
-        [cb waitUntilCompleted];
-        gpu_ms_total += ([cb GPUEndTime] - [cb GPUStartTime]) * 1000.0;
+        [cb commit]; /* Async: return immediately to pread next chunk while GPU computes! */
 
-        for (uint32_t i = 0; i < cnt; i++) actual_hits += (uint64_t)out_win[i];
-        size_t out_bytes = (size_t)cnt * 4ULL;
-        if (pwrite(fd, out_win, out_bytes, (off_t)(ex_disk_bytes + off * 4ULL)) != (ssize_t)out_bytes) {
-            fprintf(stderr, "Error: pwrite out failed\n");
-            close(fd);
-            return 1;
+        pending_cb[slot] = cb;
+        pending_off[slot] = off;
+        pending_cnt[slot] = cnt;
+    }
+
+    /* Drain remaining in-flight GPU chunks */
+    for (int s = 0; s < 2; s++) {
+        if (pending_cb[s] != nil) {
+            [pending_cb[s] waitUntilCompleted];
+            gpu_ms_total += ([pending_cb[s] GPUEndTime] - [pending_cb[s] GPUStartTime]) * 1000.0;
+            uint32_t pcnt = pending_cnt[s];
+            for (uint32_t i = 0; i < pcnt; i++) actual_hits += (uint64_t)out_win[s][i];
+            size_t out_bytes = (size_t)pcnt * 4ULL;
+            if (pwrite(fd, out_win[s], out_bytes, (off_t)(ex_disk_bytes + pending_off[s] * 4ULL)) != (ssize_t)out_bytes) {
+                fprintf(stderr, "Error: pwrite out failed\n");
+                close(fd);
+                return 1;
+            }
+            pending_cb[s] = nil;
         }
-        num_chunks++;
     }
     double wall_ms = now_ms() - wall_t0;
     close(fd);

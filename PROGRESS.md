@@ -268,3 +268,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - Added zero-copy `mmap` input loading and `--disk-arena` / `--arena-gb` out-of-core arenas (auto-engaging when exceeding `device.maxBufferLength`), verified 64 GiB arena on `iggp-ultimatium-goal` (0.40s, **14.1 MB Peak RSS**).
   - Added `--bench-ooc` / `--ooc-examples N` / `--gpu-chunk-mb M` chunked out-of-core Metal GPU streaming via `pread`/`pwrite` + `F_NOCACHE`: streamed **50,000,000 examples (572.2 MB on disk)** through a **16 MB GPU window** on Apple M2 Pro in **210 ms** (`9.28 ms` GPU compute, **238.1 M exs/s**, `100% EXACT`) with only **46.9 MB Peak RSS** (12.2x smaller than the dataset on disk).
 - Updated `README.md` and `PROGRESS.md`.
+
+### 2026-12-03 — Task 27: Double-Buffered Async Metal GPU Out-of-Core Pipeline & `make test-ooc` Suite
+- Audited `src/core/arena.ll` for full 64-bit (`i64` + `@llvm.uadd.with.overflow.i64`) safety on >4 GiB disk-backed arenas.
+- Upgraded `run_ooc_gpu_benchmark` in `hosts/gpu/metal_runner.m` to a **double-buffered ping-pong asynchronous Metal GPU pipeline** overlapping NVMe `pread`/`pwrite` with GPU compute (`207.9 ms` wall / `9.14 ms` GPU compute / **240.5 M exs/s** on 50M examples = 572.2 MB on disk with **70.6 MB Peak RSS**).
+- Added automated `tests/unit/test_ooc.sh` and `make test-ooc` target in `Makefile`, verifying 64 GiB CPU disk arena (1.67 MB RSS), 64 GiB Metal GPU disk arena (8.12 MB RSS), and 572.2 MB async Metal GPU streaming (`100% EXACT`).
+- Verified `make test test-gpu test-ooc` all PASS. Updated `README.md` and `PROGRESS.md`.

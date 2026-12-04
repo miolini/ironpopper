@@ -204,6 +204,7 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 ```bash
 make test cli wasm                                  # Verify 14 IR modules, run 10 unit tests, build native CLI & WASM
 make test-gpu                                       # Compile MLIR GPU kernels (SPIR-V, PTX, AMDGPU, Metal, CPU ref) & test
+make test-ooc                                       # Verify 64 GiB CPU/GPU disk arenas & double-buffered async Metal OOC stream
 make metal && ./build/ironpopper-metal --bench-kernels  # Benchmark MLIR kernels live on Apple Metal GPU
 python3 benchmarks/bench.py --metal                 # Benchmark Popper vs IronPopper CPU vs Metal GPU
 ./build/ironpopper --stats <problem_dir>            # Run native CLI

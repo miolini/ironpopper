@@ -25,7 +25,7 @@ CLI_BIN     := $(BUILD_DIR)/ironpopper
 
 OPT_LEVEL ?= -O2
 
-.PHONY: all verify native wasm cli gpu test-gpu metal test clean
+.PHONY: all verify native wasm cli gpu test-gpu metal test-ooc test clean
 
 all: verify native wasm
 
@@ -94,6 +94,10 @@ $(METAL_BIN): hosts/gpu/metal_runner.m $(NATIVE_OBJ) $(GPU_CPU_OBJ) $(GPU_METAL)
 	@echo "[OK] Built Apple Metal GPU runner: $(METAL_BIN)"
 
 metal: $(METAL_BIN)
+
+test-ooc: cli metal
+	@chmod +x tests/unit/test_ooc.sh
+	@tests/unit/test_ooc.sh
 
 $(TEST_DIR)/test_gpu_mlir: tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ)
 	@mkdir -p $(TEST_DIR)
