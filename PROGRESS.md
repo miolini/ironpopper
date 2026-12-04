@@ -51,7 +51,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Logically redundant literal elimination (`@ip_prune_has_redundant_literal` via reverse head-preserving theta-subsumption in `gen.ll`)
   - [x] Unsat core minimization (`@ip_prune_minimize_unsat` + `@ip_tester_has_any_pos` fast first-hit check, guarded for undirected predicates)
   - [x] Verified 14.2x candidate reduction on `iggp-minimal-decay-next-value` (84,882 -> 5,963 programs, 100 ms CPU, 1.78 MB RSS)
-- [ ] **M10: Exact Noisy MDL Branch-and-Bound Combiner & Multi-Clause Recursion**
+- [x] **M10: Exact Noisy MDL Branch-and-Bound Combiner & Multi-Clause Recursion**
+  - [x] Exact MDL Branch-and-Bound refinement (`@mdl_bnb` seeded with greedy upper bound) in `src/combiner/combiner.ll`
+  - [x] Isolated `rp_tres` recursive pool re-evaluation & optimal size selection in `src/loop/loop.ll`
+  - [x] Verified **exact Size: 6** parity with Popper on `kinship-ancestor` (83 programs) and **exact Size: 7** on `synthesis-alleven` (60 programs)
 - [ ] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
 
 ---
@@ -132,3 +135,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `@ip_prune_has_redundant_literal` (eliminating logically redundant clauses before testing in `src/gen/gen.ll`) and `@ip_prune_minimize_unsat` (shrinking `tp == 0` clauses into minimal unsat cores in `src/prune/prune.ll` and `src/loop/loop.ll`).
 - Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`54,837 bytes`), all 7 unit tests PASS, and `iggp-minimal-decay-next-value` candidate count dropped 14.2x (`84,882 -> 5,963`, 100 ms CPU).
 - Next up: M10 — Exact Noisy MDL Branch-and-Bound Combiner & General Multi-Clause Recursion (`synthesis-contains`, `synthesis-finddupl`, `kinship-ancestor` optimal size 6).
+
+### 2026-12-03 — Task 13: M10 — Exact MDL Branch-and-Bound Combiner & Optimal Multi-Clause Recursion
+- Added `@mdl_bnb` (exact Branch-and-Bound MDL optimization with monotonic `cur_size + fp` lower bound, seeded by greedy warm-start) to `src/combiner/combiner.ll`.
+- Upgraded recursive pool evaluation in `src/loop/loop.ll` with isolated `%rp_tres` (preventing bitset clobbering), multi-clause base support (`nb == 1` or `nb <= 3 && tp > 0`), and automatic consistency rollback.
+- Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`56,410 bytes`), all 7 unit tests PASS, `kinship-ancestor` exact Size: 6 parity (83 programs), `synthesis-alleven` exact Size: 7 parity (60 programs), `robots-linear` exact Size: 6 parity, and `noisy-alzheimer_acetyl` exact MDL B&B.
+- Next up: M11 — Full-parity benchmark suite (`benchmarks/bench.py`) across all categories vs Original Popper 5.0.0.

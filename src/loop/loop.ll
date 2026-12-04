@@ -478,10 +478,15 @@ loop.prep:
   %cand_cl = alloca %IpClause, align 8
   %core_cl = alloca %IpClause, align 8
   %tres = alloca %IpTestResult, align 8
+  %rp_tres = alloca %IpTestResult, align 8
   %p_tr_pbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 6
   %p_tr_nbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 7
   store ptr %tmp_pbs, ptr %p_tr_pbs, align 8
   store ptr %tmp_nbs, ptr %p_tr_nbs, align 8
+  %p_rp_pbs = getelementptr inbounds %IpTestResult, ptr %rp_tres, i32 0, i32 6
+  %p_rp_nbs = getelementptr inbounds %IpTestResult, ptr %rp_tres, i32 0, i32 7
+  store ptr null, ptr %p_rp_pbs, align 8
+  store ptr null, ptr %p_rp_nbs, align 8
 
   ; Workspace for multi-rule evaluation (for recursion: base rules + candidate recursive rule)
   %rec_prog_clauses = alloca [32 x %IpClause], align 8
@@ -544,9 +549,9 @@ test.single:
   store ptr %cand_cl, ptr %pp0, align 8
   store i32 1, ptr %pp1, align 4
   store i32 %rsize, ptr %pp2, align 4
-  ; For length-1 potential recursive base clauses, check negatives even when tp == 0
+  ; For potential recursive base clauses (nb <= 3), check negatives even when tp == 0
   %is_rec_base_cand = icmp ne i32 %allow_rec, 0
-  %is_nb1_cand = icmp eq i32 %nb, 1
+  %is_nb1_cand = icmp sle i32 %nb, 3
   %need_full_neg = and i1 %is_rec_base_cand, %is_nb1_cand
   %no_fast_neg = or i1 %noisy, %need_full_neg
   %stop_neg = xor i1 %no_fast_neg, true
@@ -562,9 +567,10 @@ test.single:
 
 test.rec:
   ; Build temporary program containing all consistent base/recursive rules in rec_pool + cand_cl
+  ; Note: even if rpc == 0, still test (will get tp=0, fp=0) so small recursive clauses can be queued in rec_pool!
   %rpc = load i32, ptr %rec_pool_cnt, align 4
   %has_base = icmp sgt i32 %rpc, 0
-  br i1 %has_base, label %rec.cp.init, label %lff.next.keep
+  br i1 %has_base, label %rec.cp.init, label %rec.run
 
 rec.cp.init:
   %rpc64 = zext i32 %rpc to i64
@@ -615,15 +621,23 @@ noiseless.branch:
   br i1 %add_rp_cond, label %nl.chk.recpool, label %nl.after.recpool
 
 nl.chk.recpool:
-  %is_base1 = icmp eq i32 %nb, 1
+  ; Keep consistent non-recursive base clauses: nb == 1 OR (nb <= 3 && tp > 0)
+  ; Keep consistent recursive clauses: nb >= 2 && tp > prev_rtp (strictly improves coverage!)
+  %is_nb1 = icmp eq i32 %nb, 1
+  %is_nb_le3 = icmp sle i32 %nb, 3
+  %has_pos_tp = icmp sgt i32 %tp, 0
+  %is_cov_base = and i1 %is_nb_le3, %has_pos_tp
+  %is_base_cand = or i1 %is_nb1, %is_cov_base
   %not_rec = xor i1 %is_rec, true
-  %want_base = and i1 %not_rec, %is_base1
+  %want_base = and i1 %not_rec, %is_base_cand
   %prev_rtp = load i32, ptr %rec_best_tp, align 4
   %rec_improves = icmp sgt i32 %tp, %prev_rtp
-  %want_rec = and i1 %is_rec, %rec_improves
+  %rec_ge2 = icmp sge i32 %nb, 2
+  %rec_ok = and i1 %rec_ge2, %rec_improves
+  %want_rec = and i1 %is_rec, %rec_ok
   %want_rp = or i1 %want_base, %want_rec
   %cur_rpc = load i32, ptr %rec_pool_cnt, align 4
-  %rp_space = icmp slt i32 %cur_rpc, 31
+  %rp_space = icmp slt i32 %cur_rpc, 16
   %do_add_rp = and i1 %want_rp, %rp_space
   br i1 %do_add_rp, label %nl.do.recpool, label %nl.after.recpool
 
@@ -632,12 +646,32 @@ nl.do.recpool:
   call void @llvm.memcpy.p0.p0.i64(ptr %dst_rp, ptr %cand_cl, i64 %cl_sz, i1 false)
   %rpc1 = add i32 %cur_rpc, 1
   store i32 %rpc1, ptr %rec_pool_cnt, align 4
-  %upd_rtp = icmp sgt i32 %tp, %prev_rtp
-  %new_rtp = select i1 %upd_rtp, i32 %tp, i32 %prev_rtp
+  ; Re-test the combined rec_pool whenever a new clause is added so base+rec work in ANY order!
+  %rpp0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %rpp1 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  store ptr %rec_pool, ptr %rpp0, align 8
+  store i32 %rpc1, ptr %rpp1, align 4
+  call void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %rp_tres, i1 true)
+  %rp_tp = load i32, ptr %rp_tres, align 4
+  %p_rp_inc = getelementptr inbounds %IpTestResult, ptr %rp_tres, i32 0, i32 4
+  %rp_inc = load i32, ptr %p_rp_inc, align 4
+  %rp_is_cons = icmp eq i32 %rp_inc, 0
+  br i1 %rp_is_cons, label %nl.rp.keep, label %nl.rp.revert
+
+nl.rp.revert:
+  ; Adding this clause made rec_pool inconsistent -> pop it back!
+  store i32 %cur_rpc, ptr %rec_pool_cnt, align 4
+  br label %nl.after.recpool
+
+nl.rp.keep:
+  %upd_rtp = icmp sgt i32 %rp_tp, %prev_rtp
+  %new_rtp = select i1 %upd_rtp, i32 %rp_tp, i32 %prev_rtp
   store i32 %new_rtp, ptr %rec_best_tp, align 4
-  ; If this recursive pool now covers all pos with 0 fp, we have a complete recursive solution!
-  %rec_complete = icmp eq i32 %tp, %npos
-  br i1 %rec_complete, label %loop.done.comp, label %nl.after.recpool
+  ; Early-exit if rec_pool covers all pos with 0 fp (and problem has neg examples so non-rec can't trivialize)
+  %rec_complete = icmp eq i32 %rp_tp, %npos
+  %has_negs = icmp sgt i32 %nneg, 0
+  %do_rec_exit = and i1 %rec_complete, %has_negs
+  br i1 %do_rec_exit, label %loop.done.comp, label %nl.after.recpool
 
 nl.after.recpool:
   %learn_spec = or i1 %zero_tp, %is_cons
@@ -670,7 +704,9 @@ nl.add.direct:
 
 nl.after.ng:
   %not_zero_tp = xor i1 %zero_tp, true
-  %is_good = and i1 %is_cons, %not_zero_tp
+  %is_good0 = and i1 %is_cons, %not_zero_tp
+  ; Only add non-recursive clauses to the independent set-cover combiner
+  %is_good = and i1 %is_good0, %not_rec_ng
   br i1 %is_good, label %nl.comb, label %lff.next.keep
 
 nl.comb:
@@ -759,9 +795,10 @@ ext.step:
   br label %ext.loop
 
 ext.done:
-  ; If combiner didn't find a complete cover (bnr == 0) and rec_pool has a complete recursive solution,
+  ; If combiner didn't find a complete cover (btp < npos) and rec_pool has a solution,
   ; use rec_pool and greedily drop any redundant rules!
-  %no_comb_sol = icmp eq i32 %bnr, 0
+  %comb_btp_end = load i32, ptr %p_comb_btp, align 4
+  %no_comb_sol = icmp slt i32 %comb_btp_end, %npos
   %rpc_end = load i32, ptr %rec_pool_cnt, align 4
   %has_rp_sol = icmp sgt i32 %rpc_end, 0
   %use_rp = and i1 %no_comb_sol, %has_rp_sol

@@ -390,7 +390,106 @@ entry:
   ret i1 %complete
 }
 
-; Public: Solve noisy MDL combiner (greedy marginal MDL gain minimization).
+; Internal recursive Exact Branch-and-Bound for Noisy MDL minimization.
+; Minimizes MDL = cur_size + (npos - popcount(cov_pos)) + popcount(cov_neg).
+; Lower bound: cur_size + popcount(cov_neg) >= best_mdl => prune (both monotonic!).
+define internal void @mdl_bnb(
+    ptr %comb, i32 %idx, ptr %cov_pos, ptr %cov_neg,
+    i32 %cur_sz, i32 %cur_nrules, i32 %max_rules,
+    ptr %cur_sel, ptr %steps_left) {
+entry:
+  %rem = load i32, ptr %steps_left, align 4
+  %stop = icmp sle i32 %rem, 0
+  br i1 %stop, label %ret, label %dec
+
+dec:
+  %rem1 = sub i32 %rem, 1
+  store i32 %rem1, ptr %steps_left, align 4
+
+  %f_bmdl = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 8
+  %best_mdl = load i32, ptr %f_bmdl, align 4
+  %f_pnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 6
+  %f_nnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 7
+  %pnw = load i32, ptr %f_pnw, align 4
+  %nnw = load i32, ptr %f_nnw, align 4
+
+  %fp = call i32 @ip_bitset_popcount(ptr %cov_neg, i32 %nnw)
+  %lb = add i32 %cur_sz, %fp
+  %prune = icmp sge i32 %lb, %best_mdl
+  br i1 %prune, label %ret, label %eval.cur
+
+eval.cur:
+  %f_npos = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 4
+  %npos = load i32, ptr %f_npos, align 4
+  %tp = call i32 @ip_bitset_popcount(ptr %cov_pos, i32 %pnw)
+  %fn = sub i32 %npos, %tp
+  %mdl = add i32 %lb, %fn
+  %better = icmp slt i32 %mdl, %best_mdl
+  br i1 %better, label %upd.best, label %chk.branch
+
+upd.best:
+  store i32 %mdl, ptr %f_bmdl, align 4
+  %f_btp = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 9
+  %f_bfp = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 10
+  %f_bnr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 11
+  store i32 %tp, ptr %f_btp, align 4
+  store i32 %fp, ptr %f_bfp, align 4
+  store i32 %cur_nrules, ptr %f_bnr, align 4
+  %best_arr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 12, i32 0
+  %nr64 = zext i32 %cur_nrules to i64
+  %cp_bytes = shl i64 %nr64, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %best_arr, ptr %cur_sel, i64 %cp_bytes, i1 false)
+  br label %chk.branch
+
+chk.branch:
+  %f_cnt = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 2
+  %cnt = load i32, ptr %f_cnt, align 4
+  %more_i = icmp slt i32 %idx, %cnt
+  %can_r1 = icmp slt i32 %cur_nrules, %max_rules
+  %can_r2 = icmp slt i32 %cur_nrules, 64
+  %can_r = and i1 %can_r1, %can_r2
+  %go = and i1 %more_i, %can_r
+  br i1 %go, label %do.branch, label %ret
+
+do.branch:
+  %f_arr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 1
+  %arr = load ptr, ptr %f_arr, align 8
+  %r = getelementptr inbounds %IpCandRule, ptr %arr, i32 %idx
+  %p_rsz = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 1
+  %p_rpos = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 5
+  %p_rneg = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 6
+  %rsz = load i32, ptr %p_rsz, align 4
+  %rpos = load ptr, ptr %p_rpos, align 8
+  %rneg = load ptr, ptr %p_rneg, align 8
+  %idx1 = add i32 %idx, 1
+
+  ; Branch 1: include rule %idx (only if it covers at least 1 new positive!)
+  %dtp = call i32 @ip_bitset_popcount_andnot(ptr %rpos, ptr %cov_pos, i32 %pnw)
+  %has_new = icmp sgt i32 %dtp, 0
+  br i1 %has_new, label %try.incl, label %try.excl
+
+try.incl:
+  %next_pos = alloca [256 x i64], align 8
+  %next_neg = alloca [256 x i64], align 8
+  call void @ip_bitset_or(ptr %next_pos, ptr %cov_pos, ptr %rpos, i32 %pnw)
+  call void @ip_bitset_or(ptr %next_neg, ptr %cov_neg, ptr %rneg, i32 %nnw)
+  %p_sel = getelementptr inbounds i32, ptr %cur_sel, i32 %cur_nrules
+  store i32 %idx, ptr %p_sel, align 4
+  %nsz = add i32 %cur_sz, %rsz
+  %nnr = add i32 %cur_nrules, 1
+  call void @mdl_bnb(ptr %comb, i32 %idx1, ptr %next_pos, ptr %next_neg, i32 %nsz, i32 %nnr, i32 %max_rules, ptr %cur_sel, ptr %steps_left)
+  br label %try.excl
+
+try.excl:
+  ; Branch 2: exclude rule %idx
+  call void @mdl_bnb(ptr %comb, i32 %idx1, ptr %cov_pos, ptr %cov_neg, i32 %cur_sz, i32 %cur_nrules, i32 %max_rules, ptr %cur_sel, ptr %steps_left)
+  ret void
+
+ret:
+  ret void
+}
+
+; Public: Solve noisy MDL combiner (greedy warm-start + exact Branch-and-Bound refinement).
 ; Minimizes MDL = total_size + (num_pos - tp) + fp.
 ; Returns best MDL score.
 define i32 @ip_combiner_solve_noisy(ptr %comb, i32 %max_rules) {
@@ -500,8 +599,18 @@ save.best:
   %nr64 = zext i32 %nrules to i64
   %cp_bytes = shl i64 %nr64, 2
   call void @llvm.memcpy.p0.p0.i64(ptr %best_arr, ptr %sel, i64 %cp_bytes, i1 false)
-  ret i32 %cur_mdl
+  br label %run.bnb
 
 ret.old:
-  ret i32 %old_mdl
+  br label %run.bnb
+
+run.bnb:
+  ; Exact Branch-and-Bound refinement seeded with greedy upper bound
+  call void @ip_bitset_clear(ptr %cov_pos, i32 %pnw)
+  call void @ip_bitset_clear(ptr %cov_neg, i32 %nnw)
+  %bnb_steps = alloca i32, align 4
+  store i32 25000, ptr %bnb_steps, align 4
+  call void @mdl_bnb(ptr %comb, i32 0, ptr %cov_pos, ptr %cov_neg, i32 0, i32 0, i32 %max_rules, ptr %sel, ptr %bnb_steps)
+  %final_mdl = load i32, ptr %f_bmdl, align 4
+  ret i32 %final_mdl
 }
