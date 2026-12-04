@@ -302,4 +302,4 @@ ironpopper/
 
 ## 📄 License
 
-Licensed under the [BSD 2-Clause License](LICENSE). Copyright © 2026 miolini.
+Licensed under the [BSD 2-Clause License](LICENSE). Copyright © 2026 Artem Andreenko.
