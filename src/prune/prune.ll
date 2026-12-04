@@ -37,6 +37,7 @@
 }
 
 declare ptr @ip_arena_alloc(ptr, i64, i64)
+declare i1  @ip_tester_has_any_pos(ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 ; Compute 64-bit predicate signature bitmask of a clause's body literals.
@@ -346,4 +347,180 @@ ret.true:
 
 ret.false:
   ret i1 false
+}
+
+; Public: Check if %clause contains a logically redundant literal (i.e. there exists
+; a proper subclause C \ {i} such that C <=_theta (C \ {i})).
+; Mirrors Popper's `tester.has_redundant_literal`.
+define i1 @ip_prune_has_redundant_literal(ptr %clause) {
+entry:
+  %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
+  %nb = load i32, ptr %p_nb, align 4
+  %lt2 = icmp slt i32 %nb, 2
+  br i1 %lt2, label %ret.false, label %init
+
+init:
+  %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1
+  %har = load i32, ptr %p_har, align 4
+  %sub_cl = alloca %IpClause, align 8
+  %lit_sz_p = getelementptr %IpLiteral, ptr null, i32 1
+  %lit_sz = ptrtoint ptr %lit_sz_p to i64
+  %orig_body = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 0
+  %nb_m1 = sub i32 %nb, 1
+  br label %drop.loop
+
+drop.loop:
+  %di = phi i32 [ 0, %init ], [ %di.next, %drop.step ]
+  %more = icmp slt i32 %di, %nb
+  br i1 %more, label %build.sub, label %ret.false
+
+build.sub:
+  %p_snb = getelementptr inbounds %IpClause, ptr %sub_cl, i32 0, i32 1
+  store i32 %nb_m1, ptr %p_snb, align 4
+  br label %cp.loop
+
+cp.loop:
+  %ci = phi i32 [ 0, %build.sub ], [ %ci.next, %cp.step ]
+  %co = phi i32 [ 0, %build.sub ], [ %co.next, %cp.step ]
+  %cm = icmp slt i32 %ci, %nb
+  br i1 %cm, label %cp.body, label %chk.red
+
+cp.body:
+  %skip = icmp eq i32 %ci, %di
+  br i1 %skip, label %cp.skip, label %cp.copy
+
+cp.copy:
+  %src = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %ci
+  %dst = getelementptr inbounds %IpClause, ptr %sub_cl, i32 0, i32 3, i32 %co
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %lit_sz, i1 false)
+  %co1 = add i32 %co, 1
+  br label %cp.step
+
+cp.skip:
+  br label %cp.step
+
+cp.step:
+  %co.next = phi i32 [ %co1, %cp.copy ], [ %co, %cp.skip ]
+  %ci.next = add i32 %ci, 1
+  br label %cp.loop
+
+chk.red:
+  %theta = alloca [16 x i32], align 4
+  br label %th.loop
+
+th.loop:
+  %ti = phi i32 [ 0, %chk.red ], [ %ti.next, %th.step ]
+  %hm = phi i32 [ 0, %chk.red ], [ %hm.next, %th.step ]
+  %tm = icmp slt i32 %ti, %har
+  br i1 %tm, label %th.step, label %th.run
+
+th.step:
+  %pt = getelementptr inbounds [16 x i32], ptr %theta, i32 0, i32 %ti
+  store i32 %ti, ptr %pt, align 4
+  %tb = shl i32 1, %ti
+  %hm.next = or i32 %hm, %tb
+  %ti.next = add i32 %ti, 1
+  br label %th.loop
+
+th.run:
+  %sub_body = getelementptr inbounds %IpClause, ptr %sub_cl, i32 0, i32 3, i32 0
+  %is_red = call i1 @subsume_dfs(ptr %orig_body, i32 %nb, i32 0, ptr %sub_body, i32 %nb_m1, ptr %theta, i32 %hm)
+  br i1 %is_red, label %ret.true, label %drop.step
+
+drop.step:
+  %di.next = add i32 %di, 1
+  br label %drop.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Public: Unsat Core Minimization (mirrors `popper/unsat.py`).
+%IpProgram = type { ptr, i32, i32 }
+
+define void @ip_prune_minimize_unsat(ptr %kb, ptr %in_clause, ptr %out_core) {
+entry:
+  %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
+  %cl_sz = ptrtoint ptr %cl_sz_p to i64
+  %lit_sz_p = getelementptr %IpLiteral, ptr null, i32 1
+  %lit_sz = ptrtoint ptr %lit_sz_p to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %out_core, ptr %in_clause, i64 %cl_sz, i1 false)
+  %p_nb = getelementptr inbounds %IpClause, ptr %out_core, i32 0, i32 1
+  %nb0 = load i32, ptr %p_nb, align 4
+  %lt2 = icmp slt i32 %nb0, 2
+  br i1 %lt2, label %done, label %shrink.init
+
+shrink.init:
+  %tmp_cl = alloca %IpClause, align 8
+  %prog = alloca %IpProgram, align 8
+  %pp0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %pp1 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  %pp2 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 2
+  store ptr %tmp_cl, ptr %pp0, align 8
+  store i32 1, ptr %pp1, align 4
+  br label %drop.loop
+
+drop.loop:
+  %di = phi i32 [ 0, %shrink.init ], [ %di.next, %drop.step ]
+  %cur_nb = load i32, ptr %p_nb, align 4
+  %can_drop1 = icmp sgt i32 %cur_nb, 1
+  %can_drop2 = icmp slt i32 %di, %cur_nb
+  %can_drop = and i1 %can_drop1, %can_drop2
+  br i1 %can_drop, label %build.tmp, label %done
+
+build.tmp:
+  call void @llvm.memcpy.p0.p0.i64(ptr %tmp_cl, ptr %out_core, i64 %cl_sz, i1 false)
+  %nb_m1 = sub i32 %cur_nb, 1
+  %p_tnb = getelementptr inbounds %IpClause, ptr %tmp_cl, i32 0, i32 1
+  store i32 %nb_m1, ptr %p_tnb, align 4
+  br label %cp.loop
+
+cp.loop:
+  %ci = phi i32 [ 0, %build.tmp ], [ %ci.next, %cp.step ]
+  %co = phi i32 [ 0, %build.tmp ], [ %co.next, %cp.step ]
+  %cm = icmp slt i32 %ci, %cur_nb
+  br i1 %cm, label %cp.body, label %test.tmp
+
+cp.body:
+  %skip = icmp eq i32 %ci, %di
+  br i1 %skip, label %cp.skip, label %cp.copy
+
+cp.copy:
+  %src = getelementptr inbounds %IpClause, ptr %out_core, i32 0, i32 3, i32 %ci
+  %dst = getelementptr inbounds %IpClause, ptr %tmp_cl, i32 0, i32 3, i32 %co
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %lit_sz, i1 false)
+  %co1 = add i32 %co, 1
+  br label %cp.step
+
+cp.skip:
+  br label %cp.step
+
+cp.step:
+  %co.next = phi i32 [ %co1, %cp.copy ], [ %co, %cp.skip ]
+  %ci.next = add i32 %ci, 1
+  br label %cp.loop
+
+test.tmp:
+  %tsz = add i32 %nb_m1, 1
+  store i32 %tsz, ptr %pp2, align 4
+  %has_pos = call i1 @ip_tester_has_any_pos(ptr %kb, ptr %prog)
+  br i1 %has_pos, label %keep.lit, label %commit.drop
+
+commit.drop:
+  call void @llvm.memcpy.p0.p0.i64(ptr %out_core, ptr %tmp_cl, i64 %cl_sz, i1 false)
+  br label %drop.step
+
+keep.lit:
+  %di_inc = add i32 %di, 1
+  br label %drop.step
+
+drop.step:
+  %di.next = phi i32 [ %di, %commit.drop ], [ %di_inc, %keep.lit ]
+  br label %drop.loop
+
+done:
+  ret void
 }

@@ -90,6 +90,7 @@ declare void @ip_tester_test_prog_ex(ptr, ptr, ptr, i1, i1)
 declare i32  @ip_bkcons_infer(ptr, ptr)
 declare i32  @ip_prune_init(ptr, ptr, i32)
 declare i32  @ip_prune_add_nogood(ptr, ptr)
+declare void @ip_prune_minimize_unsat(ptr, ptr, ptr)
 declare i32  @ip_gen_init(ptr, ptr, ptr, i32, i32, i32, i32, i32)
 declare i1   @ip_gen_next_clause(ptr, ptr, ptr, ptr, ptr)
 declare i32  @ip_combiner_init(ptr, ptr, i32, i32, i32)
@@ -475,6 +476,7 @@ loop.prep:
   %tmp_pbs = call ptr @ip_bitset_alloc(ptr %arena, i32 %npos)
   %tmp_nbs = call ptr @ip_bitset_alloc(ptr %arena, i32 %nneg)
   %cand_cl = alloca %IpClause, align 8
+  %core_cl = alloca %IpClause, align 8
   %tres = alloca %IpTestResult, align 8
   %p_tr_pbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 6
   %p_tr_nbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 7
@@ -642,7 +644,31 @@ nl.after.recpool:
   br i1 %learn_spec, label %nl.add.ng, label %lff.next.keep
 
 nl.add.ng:
+  ; When tp == 0 on a non-recursive, undirected clause of length >= 2 (and not require_all_pos),
+  ; minimize to an unsat core before adding as a specialization nogood!
+  %not_rec_ng = xor i1 %is_rec, true
+  %ge2_ng = icmp sge i32 %nb, 2
+  %not_req_all = xor i1 %has_complete, true
+  %hinfo_ng = call ptr @ip_kb_pred_info(ptr %kb, i32 %hpid)
+  %p_hhd_ng = getelementptr inbounds %IpPredInfo, ptr %hinfo_ng, i32 0, i32 5
+  %hhd_ng = load i32, ptr %p_hhd_ng, align 4
+  %no_dirs_ng = icmp eq i32 %hhd_ng, 0
+  %do_min1 = and i1 %zero_tp, %not_rec_ng
+  %do_min2 = and i1 %ge2_ng, %not_req_all
+  %do_min3 = and i1 %do_min1, %do_min2
+  %do_min = and i1 %do_min3, %no_dirs_ng
+  br i1 %do_min, label %nl.min.unsat, label %nl.add.direct
+
+nl.min.unsat:
+  call void @ip_prune_minimize_unsat(ptr %kb, ptr %cand_cl, ptr %core_cl)
+  %rc_ng_m = call i32 @ip_prune_add_nogood(ptr %prune, ptr %core_cl)
+  br label %nl.after.ng
+
+nl.add.direct:
   %rc_ng1 = call i32 @ip_prune_add_nogood(ptr %prune, ptr %cand_cl)
+  br label %nl.after.ng
+
+nl.after.ng:
   %not_zero_tp = xor i1 %zero_tp, true
   %is_good = and i1 %is_cons, %not_zero_tp
   br i1 %is_good, label %nl.comb, label %lff.next.keep

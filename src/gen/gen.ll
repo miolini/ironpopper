@@ -62,6 +62,7 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i32 @ip_bkcons_flags(ptr, i32)
 declare i1  @ip_bkcons_unary_disjoint(ptr, i32, i32)
 declare i1  @ip_prune_is_pruned(ptr, ptr, i64)
+declare i1  @ip_prune_has_redundant_literal(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 ; Helper: recursively enumerate all valid variable tuples of length %arity for predicate %pid
@@ -946,7 +947,11 @@ leaf.check:
 
 leaf.dir.check:
   %dir_ok = call i1 @clause_respects_directions(ptr %kb, ptr %cur_clause)
-  br i1 %dir_ok, label %emit.clause, label %dfs.loop
+  br i1 %dir_ok, label %leaf.red.check, label %dfs.loop
+
+leaf.red.check:
+  %is_red = call i1 @ip_prune_has_redundant_literal(ptr %cur_clause)
+  br i1 %is_red, label %dfs.loop, label %emit.clause
 
 emit.clause:
   call void @llvm.memcpy.p0.p0.i64(ptr %out_clause, ptr %cur_clause, i64 %cl_sz, i1 false)

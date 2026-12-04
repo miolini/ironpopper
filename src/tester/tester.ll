@@ -1093,3 +1093,41 @@ entry:
   call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 false)
   ret void
 }
+
+; Fast check: returns true iff %prog entails at least ONE positive example in %kb.
+; Used by Unsat Core Minimization (stops on the very first covered positive!).
+define i1 @ip_tester_has_any_pos(ptr %kb, ptr %prog) {
+entry:
+  %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
+  %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
+  %p_npos = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 10
+  %p_pos_args = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 9
+  %hpid = load i32, ptr %p_hpid, align 4
+  %har = load i32, ptr %p_har, align 4
+  %npos = load i32, ptr %p_npos, align 4
+  %pos_args = load ptr, ptr %p_pos_args, align 8
+  %har64 = zext i32 %har to i64
+  br label %loop
+
+loop:
+  %pi = phi i32 [ 0, %entry ], [ %pi.next, %step ]
+  %more = icmp slt i32 %pi, %npos
+  br i1 %more, label %body, label %ret.false
+
+body:
+  %pi64 = zext i32 %pi to i64
+  %off = mul i64 %pi64, %har64
+  %pargs = getelementptr inbounds i32, ptr %pos_args, i64 %off
+  %ok = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %pargs)
+  br i1 %ok, label %ret.true, label %step
+
+step:
+  %pi.next = add i32 %pi, 1
+  br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}

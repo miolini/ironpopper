@@ -47,7 +47,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Robot grid builtins (`up`, `down`, `left`, `right`, `at_left`, `at_bottom`, `at_right`, `at_top`)
   - [x] Non-ground Prolog pattern skipping in `bk.pl` parser (`tail([_|T],T).`, etc.)
   - [x] Verified end-to-end on real Popper `synthesis-alleven` (exact Size: 7 in 60 programs!) and `robots-linear` (exact Size: 6)
-- [ ] **M9: Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`)**
+- [x] **M9: Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`)**
+  - [x] Logically redundant literal elimination (`@ip_prune_has_redundant_literal` via reverse head-preserving theta-subsumption in `gen.ll`)
+  - [x] Unsat core minimization (`@ip_prune_minimize_unsat` + `@ip_tester_has_any_pos` fast first-hit check, guarded for undirected predicates)
+  - [x] Verified 14.2x candidate reduction on `iggp-minimal-decay-next-value` (84,882 -> 5,963 programs, 100 ms CPU, 1.78 MB RSS)
 - [ ] **M10: Exact Noisy MDL Branch-and-Bound Combiner & Multi-Clause Recursion**
 - [ ] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
 
@@ -123,3 +126,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Updated `src/parser/parser.ll` to skip non-ground pattern facts (`tail([_|T],T).`, `head([H|_],H).`) when parsing `bk.pl`.
 - Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`52,998 bytes`), `tests/unit/test_m8_builtins.c`, and real Popper benchmarks `synthesis-alleven` (TP:4/4 FP:0 Size:7 in 60 programs) & `robots-linear` (TP:1/1 FP:0 Size:6).
 - Next up: M9 — Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`).
+
+### 2026-12-03 — Task 12: M9 — Unsat Core Minimization & Redundant Literal Elimination
+- Implemented `@ip_tester_has_any_pos` in `src/tester/tester.ll` for fast first-hit positive entailment checks.
+- Implemented `@ip_prune_has_redundant_literal` (eliminating logically redundant clauses before testing in `src/gen/gen.ll`) and `@ip_prune_minimize_unsat` (shrinking `tp == 0` clauses into minimal unsat cores in `src/prune/prune.ll` and `src/loop/loop.ll`).
+- Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`54,837 bytes`), all 7 unit tests PASS, and `iggp-minimal-decay-next-value` candidate count dropped 14.2x (`84,882 -> 5,963`, 100 ms CPU).
+- Next up: M10 — Exact Noisy MDL Branch-and-Bound Combiner & General Multi-Clause Recursion (`synthesis-contains`, `synthesis-finddupl`, `kinship-ancestor` optimal size 6).
