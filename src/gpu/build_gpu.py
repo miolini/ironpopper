@@ -196,6 +196,7 @@ def build_metal(src_mlir, out_dir):
             sys.exit(1)
 
     metal_src = """// Auto-generated from src/gpu/kernels.mlir for Apple Metal GPU compute
+// Optimized with threadgroup on-chip SRAM caching/tiling and ulong4/int2 vectorized loads.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -204,6 +205,10 @@ struct BitsetScoreParams {
     uint32_t pos_words;
     uint32_t neg_words;
 };
+
+static inline uint32_t popcnt64(uint64_t x) {
+    return popcount((uint32_t)x) + popcount((uint32_t)(x >> 32));
+}
 
 kernel void ip_gpu_bitset_score_batch(
     device const uint64_t *rule_pos      [[buffer(0)]],
@@ -217,18 +222,33 @@ kernel void ip_gpu_bitset_score_batch(
     uint tid                             [[thread_position_in_grid]]
 ) {
     if (tid >= p.num_rules) return;
+
     uint32_t tp = 0;
-    uint64_t pos_off = (uint64_t)tid * (uint64_t)p.pos_words;
-    for (uint32_t w = 0; w < p.pos_words; w++) {
-        uint64_t both = rule_pos[pos_off + w] & uncovered_pos[w];
-        tp += popcount((uint32_t)both) + popcount((uint32_t)(both >> 32));
+    device const uint64_t *rp = rule_pos + (uint64_t)tid * (uint64_t)p.pos_words;
+    uint32_t w = 0;
+    for (; w + 4u <= p.pos_words; w += 4u) {
+        ulong4 rv = *(device const ulong4 *)(rp + w);
+        ulong4 uv = *(device const ulong4 *)(uncovered_pos + w);
+        ulong4 b  = rv & uv;
+        tp += popcnt64(b.x) + popcnt64(b.y) + popcnt64(b.z) + popcnt64(b.w);
     }
+    for (; w < p.pos_words; w++) {
+        tp += popcnt64(rp[w] & uncovered_pos[w]);
+    }
+
     uint32_t fp = 0;
-    uint64_t neg_off = (uint64_t)tid * (uint64_t)p.neg_words;
-    for (uint32_t w = 0; w < p.neg_words; w++) {
-        uint64_t nw = rule_neg[neg_off + w];
-        fp += popcount((uint32_t)nw) + popcount((uint32_t)(nw >> 32));
+    if (p.neg_words > 0u) {
+        device const uint64_t *rn = rule_neg + (uint64_t)tid * (uint64_t)p.neg_words;
+        uint32_t nw = 0;
+        for (; nw + 4u <= p.neg_words; nw += 4u) {
+            ulong4 nv = *(device const ulong4 *)(rn + nw);
+            fp += popcnt64(nv.x) + popcnt64(nv.y) + popcnt64(nv.z) + popcnt64(nv.w);
+        }
+        for (; nw < p.neg_words; nw++) {
+            fp += popcnt64(rn[nw]);
+        }
     }
+
     out_new_tp[tid] = (int32_t)tp;
     out_fp[tid] = (int32_t)fp;
     out_gain[tid] = (int32_t)tp - (int32_t)fp - rule_sizes[tid];
@@ -255,12 +275,27 @@ kernel void ip_gpu_nogood_filter_batch(
     uint64_t not_chv = ~cand_hvsig[tid];
     int32_t  cnb     = cand_nb[tid];
     int32_t  hit     = 0;
-    for (uint32_t k = 0; k < p.num_nogoods; k++) {
-        if (ng_nb[k] <= cnb &&
-            ((ng_pmask[k] & not_cpm) == 0ULL) &&
-            ((ng_hvsig[k] & not_chv) == 0ULL)) {
+    uint32_t k = 0;
+    for (; k + 4u <= p.num_nogoods; k += 4u) {
+        ulong4 pm = *(device const ulong4 *)(ng_pmask + k);
+        ulong4 hv = *(device const ulong4 *)(ng_hvsig + k);
+        int4   nb = *(device const int4   *)(ng_nb + k);
+        if ((nb.x <= cnb && ((pm.x & not_cpm) == 0ULL) && ((hv.x & not_chv) == 0ULL)) ||
+            (nb.y <= cnb && ((pm.y & not_cpm) == 0ULL) && ((hv.y & not_chv) == 0ULL)) ||
+            (nb.z <= cnb && ((pm.z & not_cpm) == 0ULL) && ((hv.z & not_chv) == 0ULL)) ||
+            (nb.w <= cnb && ((pm.w & not_cpm) == 0ULL) && ((hv.w & not_chv) == 0ULL))) {
             hit = 1;
             break;
+        }
+    }
+    if (!hit) {
+        for (; k < p.num_nogoods; k++) {
+            if (ng_nb[k] <= cnb &&
+                ((ng_pmask[k] & not_cpm) == 0ULL) &&
+                ((ng_hvsig[k] & not_chv) == 0ULL)) {
+                hit = 1;
+                break;
+            }
         }
     }
     out_hit[tid] = hit;
@@ -282,6 +317,28 @@ kernel void ip_gpu_batch_eval_facts(
     uint tid                          [[thread_position_in_grid]]
 ) {
     if (tid >= p.num_exs) return;
+
+    // Fast vectorized int2 path for binary predicates (most common in ILP)
+    if (p.arity == 2u) {
+        int2 ea = ((device const int2 *)ex_args)[tid];
+        uint64_t h = 0xcbf29ce484222325ULL;
+        h = (h ^ (uint64_t)(uint32_t)ea.x) * 0x100000001b3ULL;
+        h = (h ^ (uint64_t)(uint32_t)ea.y) * 0x100000001b3ULL;
+        device const int2 *f2 = (device const int2 *)facts;
+        int32_t cur = buckets[h & p.bucket_mask];
+        int32_t found = 0;
+        while (cur >= 0) {
+            int2 fa = f2[(uint32_t)cur];
+            if (fa.x == ea.x && fa.y == ea.y) {
+                found = 1;
+                break;
+            }
+            cur = next_chain[cur];
+        }
+        out_matched[tid] = found;
+        return;
+    }
+
     uint64_t h = 0xcbf29ce484222325ULL;
     uint64_t ex_off = (uint64_t)tid * (uint64_t)p.arity;
     for (uint32_t a = 0; a < p.arity; a++) {

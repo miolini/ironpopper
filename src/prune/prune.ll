@@ -22,12 +22,18 @@
   [12 x %IpLiteral] ; 3: body[12]
 }
 
-%IpNogood = type {
+; SoA layout inside %IpPruneStore.nogoods buffer:
+;   [0 .. cap-1]: %IpNogoodHot (24 bytes each -> 1024 entries = 24 KB, 100% L1d cache resident!)
+;   [cap * 24 ..]: %IpNogoodBody ([4 x %IpLiteral], 160 bytes each, cold!)
+%IpNogoodHot = type {
   i64,              ; 0: pred_mask (bit (pred_id & 63) for each body lit)
   i64,              ; 1: hv_sig (64-bit head-variable-preserving literal signature)
   i32,              ; 2: head_arity
-  i32,              ; 3: num_body (<= 4)
-  [4 x %IpLiteral]  ; 4: body[4]
+  i32               ; 3: num_body (<= 4)
+}
+
+%IpNogoodBody = type {
+  [4 x %IpLiteral]  ; 0: body[4]
 }
 
 %IpPruneStore = type {
@@ -280,10 +286,13 @@ define i32 @ip_prune_init(ptr %store, ptr %arena, i32 %init_cap) {
 entry:
   %cap0 = icmp slt i32 %init_cap, 64
   %cap = select i1 %cap0, i32 64, i32 %init_cap
-  %sz_ptr = getelementptr %IpNogood, ptr null, i32 1
-  %sz = ptrtoint ptr %sz_ptr to i64
+  %hsz_p = getelementptr %IpNogoodHot, ptr null, i32 1
+  %hsz = ptrtoint ptr %hsz_p to i64
+  %bsz_p = getelementptr %IpNogoodBody, ptr null, i32 1
+  %bsz = ptrtoint ptr %bsz_p to i64
+  %tot_one = add i64 %hsz, %bsz
   %cap64 = zext i32 %cap to i64
-  %bytes = mul i64 %sz, %cap64
+  %bytes = mul i64 %tot_one, %cap64
   %arr = call ptr @ip_arena_alloc(ptr %arena, i64 %bytes, i64 8)
   %is_null = icmp eq ptr %arr, null
   br i1 %is_null, label %err.oom, label %init
@@ -333,25 +342,38 @@ grow:
   %f_arena = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 0
   %arena = load ptr, ptr %f_arena, align 8
   %new_cap = shl i32 %cap, 1
-  %sz_ptr = getelementptr %IpNogood, ptr null, i32 1
-  %sz = ptrtoint ptr %sz_ptr to i64
+  %hsz_p = getelementptr %IpNogoodHot, ptr null, i32 1
+  %hsz = ptrtoint ptr %hsz_p to i64
+  %bsz_p = getelementptr %IpNogoodBody, ptr null, i32 1
+  %bsz = ptrtoint ptr %bsz_p to i64
+  %tot_one = add i64 %hsz, %bsz
   %ncap64 = zext i32 %new_cap to i64
-  %nbytes = mul i64 %sz, %ncap64
+  %nbytes = mul i64 %tot_one, %ncap64
   %new_arr = call ptr @ip_arena_alloc(ptr %arena, i64 %nbytes, i64 8)
   %is_null = icmp eq ptr %new_arr, null
   br i1 %is_null, label %err.oom, label %copy.old
 
 copy.old:
   %cnt64 = zext i32 %cnt to i64
-  %obytes = mul i64 %sz, %cnt64
-  call void @llvm.memcpy.p0.p0.i64(ptr %new_arr, ptr %arr, i64 %obytes, i1 false)
+  %ocap64 = zext i32 %cap to i64
+  ; Copy hot array [0..cnt-1]
+  %ohbytes = mul i64 %hsz, %cnt64
+  call void @llvm.memcpy.p0.p0.i64(ptr %new_arr, ptr %arr, i64 %ohbytes, i1 false)
+  ; Copy cold body array [0..cnt-1] from old offset (cap * hsz) to new offset (new_cap * hsz)
+  %old_body_off = mul i64 %hsz, %ocap64
+  %new_body_off = mul i64 %hsz, %ncap64
+  %old_bodies = getelementptr inbounds i8, ptr %arr, i64 %old_body_off
+  %new_bodies = getelementptr inbounds i8, ptr %new_arr, i64 %new_body_off
+  %obbytes = mul i64 %bsz, %cnt64
+  call void @llvm.memcpy.p0.p0.i64(ptr %new_bodies, ptr %old_bodies, i64 %obbytes, i1 false)
   store ptr %new_arr, ptr %f_arr, align 8
   store i32 %new_cap, ptr %f_cap, align 4
   br label %insert
 
 insert:
   %cur_arr = phi ptr [ %arr, %chk.grow ], [ %new_arr, %copy.old ]
-  %ng = getelementptr inbounds %IpNogood, ptr %cur_arr, i32 %cnt
+  %cur_cap = phi i32 [ %cap, %chk.grow ], [ %new_cap, %copy.old ]
+  %ng_hot = getelementptr inbounds %IpNogoodHot, ptr %cur_arr, i32 %cnt
   %pmask = call i64 @ip_clause_pred_mask(ptr %clause)
   %hvsig = call i64 @clause_hv_sig(ptr %clause)
   %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1
@@ -359,22 +381,23 @@ insert:
   %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
   %nb = load i32, ptr %p_nb, align 4
 
-  %n0 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 0
-  %n1 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 1
-  %n2 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 2
-  %n3 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3
-  %n4 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 4, i32 0
+  %n0 = getelementptr inbounds %IpNogoodHot, ptr %ng_hot, i32 0, i32 0
+  %n1 = getelementptr inbounds %IpNogoodHot, ptr %ng_hot, i32 0, i32 1
+  %n2 = getelementptr inbounds %IpNogoodHot, ptr %ng_hot, i32 0, i32 2
+  %n3 = getelementptr inbounds %IpNogoodHot, ptr %ng_hot, i32 0, i32 3
   store i64 %pmask, ptr %n0, align 8
   store i64 %hvsig, ptr %n1, align 8
   store i32 %har, ptr %n2, align 4
   store i32 %nb, ptr %n3, align 4
 
+  %body_base = getelementptr inbounds %IpNogoodHot, ptr %cur_arr, i32 %cur_cap
+  %dst_body = getelementptr inbounds %IpNogoodBody, ptr %body_base, i32 %cnt, i32 0, i32 0
   %src_body = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 0
   %lit_sz_ptr = getelementptr %IpLiteral, ptr null, i32 1
   %lit_sz = ptrtoint ptr %lit_sz_ptr to i64
   %nb64 = zext i32 %nb to i64
   %bbytes = mul i64 %lit_sz, %nb64
-  call void @llvm.memcpy.p0.p0.i64(ptr %n4, ptr %src_body, i64 %bbytes, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_body, ptr %src_body, i64 %bbytes, i1 false)
 
   %cnt.next = add i32 %cnt, 1
   store i32 %cnt.next, ptr %f_cnt, align 4
@@ -394,7 +417,10 @@ entry:
 
 setup:
   %f_arr = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 1
+  %f_cap = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 3
   %arr = load ptr, ptr %f_arr, align 8
+  %cap = load i32, ptr %f_cap, align 4
+  %body_base = getelementptr inbounds %IpNogoodHot, ptr %arr, i32 %cap
   %p_cnb = getelementptr inbounds %IpClause, ptr %cand_clause, i32 0, i32 1
   %cnb = load i32, ptr %p_cnb, align 4
   %not_cmask = xor i64 %cand_mask, -1
@@ -408,30 +434,30 @@ loop:
   br i1 %more, label %body, label %ret.false
 
 body:
-  %ng = getelementptr inbounds %IpNogood, ptr %arr, i32 %i
-  %p_nb = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3
+  %ng = getelementptr inbounds %IpNogoodHot, ptr %arr, i32 %i
+  %p_nb = getelementptr inbounds %IpNogoodHot, ptr %ng, i32 0, i32 3
   %nb = load i32, ptr %p_nb, align 4
   %size_ok = icmp sle i32 %nb, %cnb
   br i1 %size_ok, label %chk.mask, label %step
 
 chk.mask:
-  %p_pm = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 0
+  %p_pm = getelementptr inbounds %IpNogoodHot, ptr %ng, i32 0, i32 0
   %pm = load i64, ptr %p_pm, align 8
   %diff = and i64 %pm, %not_cmask
   %mask_ok = icmp eq i64 %diff, 0
   br i1 %mask_ok, label %chk.hv, label %step
 
 chk.hv:
-  %p_hv = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 1
+  %p_hv = getelementptr inbounds %IpNogoodHot, ptr %ng, i32 0, i32 1
   %hv = load i64, ptr %p_hv, align 8
   %hdiff = and i64 %hv, %not_chv
   %hv_ok = icmp eq i64 %hdiff, 0
   br i1 %hv_ok, label %chk.sub, label %step
 
 chk.sub:
-  %p_har = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 2
+  %p_har = getelementptr inbounds %IpNogoodHot, ptr %ng, i32 0, i32 2
   %har = load i32, ptr %p_har, align 4
-  %pat_body = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 4, i32 0
+  %pat_body = getelementptr inbounds %IpNogoodBody, ptr %body_base, i32 %i, i32 0, i32 0
   %sub = call i1 @ip_prune_subsumes(ptr %pat_body, i32 %nb, i32 %har, ptr %cand_clause)
   br i1 %sub, label %ret.true, label %step
 

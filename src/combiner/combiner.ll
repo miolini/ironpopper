@@ -185,15 +185,24 @@ insert:
   %nneg = load i32, ptr %f_nneg, align 4
 
   %pbs_copy = call ptr @ip_bitset_alloc(ptr %arena, i32 %npos)
-  %nbs_copy = call ptr @ip_bitset_alloc(ptr %arena, i32 %nneg)
   %c1 = icmp eq ptr %pbs_copy, null
-  %c2 = icmp eq ptr %nbs_copy, null
-  %oom = or i1 %c1, %c2
-  br i1 %oom, label %ret.oom, label %store.rule
+  br i1 %c1, label %ret.oom, label %chk.alloc.nbs
+
+chk.alloc.nbs:
+  ; In noiseless mode every rule has fp == 0; skip allocating neg_bits (saves 12.5 KB/rule on 100k-neg benchmarks!)
+  br i1 %noisy, label %alloc.nbs, label %store.rule
+
+alloc.nbs:
+  %nbs_a = call ptr @ip_bitset_alloc(ptr %arena, i32 %nneg)
+  %c2 = icmp eq ptr %nbs_a, null
+  br i1 %c2, label %ret.oom, label %store.rule
 
 store.rule:
+  %nbs_copy = phi ptr [ null, %chk.alloc.nbs ], [ %nbs_a, %alloc.nbs ]
   call void @ip_bitset_copy(ptr %pbs_copy, ptr %pos_bs, i32 %pnw)
-  %has_nbs = icmp ne ptr %neg_bs, null
+  %has_nbs0 = icmp ne ptr %neg_bs, null
+  %has_nbs1 = icmp ne ptr %nbs_copy, null
+  %has_nbs = and i1 %has_nbs0, %has_nbs1
   br i1 %has_nbs, label %cp.nbs, label %fill.slot
 
 cp.nbs:

@@ -165,10 +165,10 @@ ret.rc3:
   ret i32 %rc3
 
 alloc.preds:
-  ; Allocate array of 256 %IpPredInfo structs
+  ; Start with 32 %IpPredInfo slots (~6.4 KB) and auto-grow 2x on demand in ip_kb_get_or_add_pred
   %sz_one_ptr = getelementptr %IpPredInfo, ptr null, i32 1
   %sz_one = ptrtoint ptr %sz_one_ptr to i64
-  %preds_bytes = mul i64 %sz_one, 256
+  %preds_bytes = mul i64 %sz_one, 32
   %preds = call ptr @ip_arena_calloc(ptr %arena, i64 %preds_bytes, i64 8)
   %p_null = icmp eq ptr %preds, null
   br i1 %p_null, label %err.oom, label %store.defaults
@@ -179,7 +179,7 @@ store.defaults:
   %f5 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
   store i32 0, ptr %f5, align 4
   %f6 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 6
-  store i32 256, ptr %f6, align 4
+  store i32 32, ptr %f6, align 4
   %f7 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
   store i32 -1, ptr %f7, align 4
   %f8 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
@@ -242,7 +242,32 @@ check.cap:
   %f_cap = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 6
   %cap = load i32, ptr %f_cap, align 4
   %oob = icmp sge i32 %pid, %cap
-  br i1 %oob, label %ret.err, label %check.new
+  br i1 %oob, label %grow.preds, label %check.new
+
+grow.preds:
+  %gp_arena_p = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 0
+  %gp_arena = load ptr, ptr %gp_arena_p, align 8
+  %gp_old_p = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 4
+  %gp_old = load ptr, ptr %gp_old_p, align 8
+  %new_cap0 = shl i32 %cap, 1
+  %pid1 = add i32 %pid, 1
+  %nc_lt = icmp slt i32 %new_cap0, %pid1
+  %new_cap = select i1 %nc_lt, i32 %pid1, i32 %new_cap0
+  %gp_sz_p = getelementptr %IpPredInfo, ptr null, i32 1
+  %gp_sz = ptrtoint ptr %gp_sz_p to i64
+  %gp_nc64 = zext i32 %new_cap to i64
+  %gp_nbytes = mul i64 %gp_sz, %gp_nc64
+  %gp_new = call ptr @ip_arena_calloc(ptr %gp_arena, i64 %gp_nbytes, i64 8)
+  %gp_null = icmp eq ptr %gp_new, null
+  br i1 %gp_null, label %ret.err, label %grow.preds.copy
+
+grow.preds.copy:
+  %gp_oc64 = zext i32 %cap to i64
+  %gp_obytes = mul i64 %gp_sz, %gp_oc64
+  call void @llvm.memcpy.p0.p0.i64(ptr %gp_new, ptr %gp_old, i64 %gp_obytes, i1 false)
+  store ptr %gp_new, ptr %gp_old_p, align 8
+  store i32 %new_cap, ptr %f_cap, align 4
+  br label %check.new
 
 check.new:
   %f_num = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5

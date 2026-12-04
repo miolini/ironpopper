@@ -167,7 +167,7 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [cb commit];
             [cb waitUntilCompleted];
         }
-        double g0 = now_ms();
+        double gpu_ms_sum = 0.0;
         const int REPS = 5;
         for (int iter = 0; iter < REPS; iter++) {
             id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -185,8 +185,9 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [enc endEncoding];
             [cb commit];
             [cb waitUntilCompleted];
+            gpu_ms_sum += ([cb GPUEndTime] - [cb GPUStartTime]) * 1000.0;
         }
-        double gpu_ms = (now_ms() - g0) / REPS;
+        double gpu_ms = gpu_ms_sum / REPS;
 
         int32_t *gpu_tp = (int32_t *)[b_tp contents];
         int32_t *gpu_fp = (int32_t *)[b_fp contents];
@@ -261,7 +262,7 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [cb commit];
             [cb waitUntilCompleted];
         }
-        double g0 = now_ms();
+        double gpu_ms_sum = 0.0;
         const int REPS = 5;
         for (int iter = 0; iter < REPS; iter++) {
             id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -279,8 +280,9 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [enc endEncoding];
             [cb commit];
             [cb waitUntilCompleted];
+            gpu_ms_sum += ([cb GPUEndTime] - [cb GPUStartTime]) * 1000.0;
         }
-        double gpu_ms = (now_ms() - g0) / REPS;
+        double gpu_ms = gpu_ms_sum / REPS;
 
         int32_t *gpu_hit = (int32_t *)[b_hit contents];
         int ok = (memcmp(cpu_hit, gpu_hit, B * 4) == 0);
@@ -352,7 +354,7 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [cb commit];
             [cb waitUntilCompleted];
         }
-        double g0 = now_ms();
+        double gpu_ms_sum = 0.0;
         const int REPS = 5;
         for (int iter = 0; iter < REPS; iter++) {
             id<MTLCommandBuffer> cb = [queue commandBuffer];
@@ -368,8 +370,9 @@ static int run_kernel_benchmarks(id<MTLDevice> device, id<MTLLibrary> lib) {
             [enc endEncoding];
             [cb commit];
             [cb waitUntilCompleted];
+            gpu_ms_sum += ([cb GPUEndTime] - [cb GPUStartTime]) * 1000.0;
         }
-        double gpu_ms = (now_ms() - g0) / REPS;
+        double gpu_ms = gpu_ms_sum / REPS;
 
         int32_t *gpu_out = (int32_t *)[b_out contents];
         int ok = (memcmp(cpu_out, gpu_out, N * 4) == 0);
@@ -392,7 +395,7 @@ int main(int argc, char **argv) {
         bool bench_kernels = false;
         IpSettings set;
         memset(&set, 0, sizeof(set));
-        uint64_t arena_mb = 32;
+        uint64_t arena_mb = 8;
         bool show_stats = false;
         const char *dir = NULL;
 
@@ -403,6 +406,8 @@ int main(int argc, char **argv) {
                 set.noisy = 1;
             } else if (strcmp(argv[i], "--timeout-steps") == 0 && i + 1 < argc) {
                 set.timeout_steps = atoi(argv[++i]);
+            } else if (strcmp(argv[i], "--arena-mb") == 0 && i + 1 < argc) {
+                arena_mb = (uint64_t)strtoull(argv[++i], NULL, 10);
             } else if (strcmp(argv[i], "--stats") == 0) {
                 show_stats = true;
             } else if (strcmp(argv[i], "--metal-file") == 0 && i + 1 < argc) {

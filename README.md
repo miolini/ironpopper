@@ -146,7 +146,7 @@ Run via `python3 benchmarks/bench.py --timeout 45`:
 
 | Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper CPU `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
 | :--- | :--- | :--- | :--- | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.11 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.07 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
 | `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 850 ms / 127.7 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.8 MB / 0.18 MB | TP:3/3 FP:0 Sz:6 / 100 ms / 49.1 MB | **>80x CPU / 70.4x RAM** |
 | `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 860 ms / 127.7 MB | TP:8/8 FP:0 Sz:9 / 20 ms / 1.9 MB / 0.28 MB | TP:8/8 FP:0 Sz:9 / 160 ms / 52.6 MB | **43.0x CPU / 67.5x RAM** |
 | `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 2,310 ms / 199.1 MB | TP:1000/1000 FP:0 Sz:6 / 490 ms / 7.7 MB / 3.84 MB | TP:1000/1000 FP:0 Sz:6 / 840 ms / 62.5 MB | **4.7x CPU / 25.8x RAM** |
@@ -154,8 +154,8 @@ Run via `python3 benchmarks/bench.py --timeout 45`:
 | `synthesis-contains` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:20/20 FP:0 Sz:11 / 230 ms / 2.1 MB / 0.36 MB | TP:20/20 FP:0 Sz:11 / 390 ms / 52.7 MB | **>195x CPU** |
 | `synthesis-finddupl` (Joint Rec) | TP:10/10 FP:0 Sz:7 / 19,560 ms / 668.1 MB | TP:10/10 FP:0 Sz:7 / 620 ms / 2.0 MB / 0.29 MB | TP:10/10 FP:0 Sz:7 / 750 ms / 51.7 MB | **31.5x CPU / 328.9x RAM** |
 | `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 940 ms / 156.6 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.16 MB | TP:6/6 FP:0 Sz:7 / 110 ms / 53.6 MB | **>90x CPU / 84.2x RAM** |
-| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,280 ms / 151.1 MB | TP:1/1 FP:0 Sz:6 / 440 ms / 1.9 MB / 0.27 MB | TP:1/1 FP:0 Sz:6 / 690 ms / 52.3 MB | **2.9x CPU / 79.2x RAM** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 2.7 MB / 1.11 MB | TP:460/530 FP:258 Sz:8 / 3,060 ms / 53.5 MB | **>21x CPU** |
+| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,280 ms / 151.1 MB | TP:1/1 FP:0 Sz:6 / 440 ms / 1.9 MB / 0.23 MB | TP:1/1 FP:0 Sz:6 / 690 ms / 52.3 MB | **2.9x CPU / 79.2x RAM** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 2.3 MB / 1.07 MB | TP:460/530 FP:258 Sz:8 / 3,060 ms / 53.5 MB | **>21x CPU** |
 
 ### 2. Original Popper 5.0.0 vs IronPopper Metal GPU (`Apple M2 Pro`)
 
@@ -176,13 +176,13 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 
 ### 3. IronPopper CPU (`arm64`) vs IronPopper Metal GPU (`Apple M2 Pro`)
 
-**A. Data-Parallel MLIR Compute Kernels (`./build/ironpopper-metal --bench-kernels`)** — large-scale batch workloads (65k–1M items) executed in Apple Silicon Unified Shared Memory:
+**A. Data-Parallel MLIR Compute Kernels (`./build/ironpopper-metal --bench-kernels`)** — large-scale batch workloads (65k–1M items) executed in Apple Silicon Unified Shared Memory (hardware `GPUEndTime - GPUStartTime` timestamps, vectorized `ulong4`/`int4`/`int2` Metal shaders):
 
 | MLIR Kernel | Workload | IronPopper MLIR CPU | IronPopper Metal GPU | GPU Speedup | Parity |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `ip_gpu_nogood_filter_batch` | 65,536 cands × 1,024 nogoods | 65.54 ms | **0.95 ms** | **69.1x** | 100% EXACT |
-| `ip_gpu_batch_eval_facts` | 1,000,000 exs × 100,000 facts | 40.23 ms | **0.98 ms** | **41.2x** | 100% EXACT |
-| `ip_gpu_bitset_score_batch` | 65,536 rules × 1,024 exs | 13.11 ms | **3.51 ms** | **3.7x** | 100% EXACT |
+| `ip_gpu_batch_eval_facts` | 1,000,000 exs × 100,000 facts | 195.34 ms | **0.25 ms** | **767.3x** | 100% EXACT |
+| `ip_gpu_nogood_filter_batch` | 65,536 cands × 1,024 nogoods | 227.58 ms | **0.46 ms** | **494.8x** | 100% EXACT |
+| `ip_gpu_bitset_score_batch` | 65,536 rules × 1,024 exs | 5.50 ms | **0.15 ms** | **37.6x** | 100% EXACT |
 
 **B. End-to-End Small/Medium ILP Benchmarks (`python3 benchmarks/bench.py --metal --timeout 45`)** — shows the ~20–30 ms / ~16 MB `Metal.framework` + shader JIT initialization overhead vs the bare `no_std` CPU binary:
 

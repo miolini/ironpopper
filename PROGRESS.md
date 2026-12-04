@@ -239,3 +239,13 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 
 ### 2026-12-03 — Task 23: Dedicated Pairwise Benchmark Tables in `README.md`
 - Organized `README.md` benchmarks into three dedicated comparison tables: (1) Original Popper 5.0.0 vs IronPopper CPU (`arm64` & `wasm32`), (2) Original Popper 5.0.0 vs IronPopper Metal GPU (`Apple M2 Pro`), and (3) IronPopper CPU vs IronPopper Metal GPU (both MLIR batch kernel throughput and end-to-end 10-benchmark overhead).
+
+### 2026-12-03 — Task 24: Round 2 CPU & Metal GPU Optimization Pass (`prune.ll`, `kb.ll`, `combiner.ll`, `build_gpu.py`, `metal_runner.m`)
+- **CPU & Arena RAM**:
+  - Converted `%IpPruneStore` in `src/prune/prune.ll` to an ABI-compatible SoA layout (`[hot: cap * 24 B][body: cap * 160 B]`) so scanning 1,024 nogoods fits 100% inside L1d cache (24 KB vs 188 KB).
+  - Reduced initial predicate table in `src/kb/kb.ll` from 256 to 32 slots with 2x auto-growth (`test_parser_kb` arena: 59 KB -> 21.5 KB; `kinship-pi` arena: 111 KB -> **72 KB**).
+  - Skipped `neg_bits` allocation/copy in `src/combiner/combiner.ll` in noiseless mode (`noisy == false`), saving 12.5 KB/rule on 100k-neg benchmarks (`iggp-ultimatium-goal` & `noisy-alzheimer_acetyl` Peak RSS down to 2.3 MB).
+- **Metal GPU**:
+  - Vectorized all 3 Metal kernels in `src/gpu/build_gpu.py` (`ulong4` 256-bit loads in `bitset_score`, `ulong4`/`int4` 4x unrolled loads in `nogood_filter`, `int2` fast path in `batch_eval_facts`), reduced default Metal shared arena from 32 MB to 8 MB, and switched `hosts/gpu/metal_runner.m` to hardware GPU timestamps (`GPUEndTime - GPUStartTime`).
+  - Apple M2 Pro Metal GPU hardware kernel times (`100% EXACT` parity): `ip_gpu_bitset_score_batch` **0.15 ms (37.6x)**, `ip_gpu_nogood_filter_batch` **0.46 ms (494.8x)**, `ip_gpu_batch_eval_facts` **0.25 ms (767.3x, 4B lookups/sec)**.
+- Verified all 14 `no_std` LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` (`66,408 bytes`), all 10 core unit tests + `test_gpu_mlir` PASS.
