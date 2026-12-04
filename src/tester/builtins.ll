@@ -73,6 +73,8 @@ declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture reado
 @.b.move_right = private unnamed_addr constant [10 x i8] c"move_right"
 @.b.move_left = private unnamed_addr constant [9 x i8] c"move_left"
 @.b.lt        = private unnamed_addr constant [2 x i8] c"lt"
+@.b.leq       = private unnamed_addr constant [3 x i8] c"leq"
+@.b.sum       = private unnamed_addr constant [3 x i8] c"sum"
 @.b.empty_lst = private unnamed_addr constant [2 x i8] c"[]"
 @.b.zero_s    = private unnamed_addr constant [1 x i8] c"0"
 @.b.one_s     = private unnamed_addr constant [1 x i8] c"1"
@@ -211,8 +213,12 @@ a2.mlf:
   br i1 %mmlf, label %r18, label %a2.29
 a2.29:
   %m29 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.lt, i64 2)
-  br i1 %m29, label %r29, label %ret.none
+  br i1 %m29, label %r29, label %a2.30
 r29: ret i32 29
+a2.30:
+  %m30 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.leq, i64 3)
+  br i1 %m30, label %r30, label %ret.none
+r30: ret i32 30
 
 chk.ar3:
   %is_ar3 = icmp eq i32 %ar, 3
@@ -232,7 +238,10 @@ a3.27:
 r27: ret i32 27
 a3.28:
   %m28 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.add, i64 3)
-  br i1 %m28, label %r28, label %ret.none
+  br i1 %m28, label %r28, label %a3.sum
+a3.sum:
+  %msum = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.sum, i64 3)
+  br i1 %msum, label %r28, label %ret.none
 r28: ret i32 28
 
 ret.none:
@@ -685,6 +694,7 @@ sw:
     i32 27, label %do.prepend
     i32 28, label %do.add
     i32 29, label %do.lt
+    i32 30, label %do.leq
   ]
 
 do.head:
@@ -869,8 +879,10 @@ do.gt:
   br i1 %has1, label %cmp.load, label %ret.fail
 do.lt:
   br i1 %has1, label %cmp.load, label %ret.fail
+do.leq:
+  br i1 %has1, label %cmp.load, label %ret.fail
 cmp.load:
-  %cmp_mode = phi i32 [ 0, %do.geq ], [ 1, %do.gt ], [ 2, %do.lt ]
+  %cmp_mode = phi i32 [ 0, %do.geq ], [ 1, %do.gt ], [ 2, %do.lt ], [ 3, %do.leq ]
   %p_si_c = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
   %sp_c0 = call ptr @ip_interner_str_ptr(ptr %p_si_c, i32 %a0)
   %sl_c0 = call i64 @ip_interner_str_len(ptr %p_si_c, i32 %a0)
@@ -886,10 +898,13 @@ cmp.eval:
   %ge_res = icmp sge i64 %cv0, %cv1
   %gt_res = icmp sgt i64 %cv0, %cv1
   %lt_res = icmp slt i64 %cv0, %cv1
+  %le_res = icmp sle i64 %cv0, %cv1
   %is_m1 = icmp eq i32 %cmp_mode, 1
   %is_m2 = icmp eq i32 %cmp_mode, 2
+  %is_m3 = icmp eq i32 %cmp_mode, 3
   %c_res0 = select i1 %is_m1, i1 %gt_res, i1 %ge_res
-  %c_res = select i1 %is_m2, i1 %lt_res, i1 %c_res0
+  %c_res1 = select i1 %is_m2, i1 %lt_res, i1 %c_res0
+  %c_res = select i1 %is_m3, i1 %le_res, i1 %c_res1
   %c_r = zext i1 %c_res to i32
   ret i32 %c_r
 

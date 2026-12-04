@@ -361,3 +361,8 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `1d_pcopy_1c`: **100% Precision & 100% Recall** (`TP:24/24 TN:894/894 FP:0 Size:12`, 734 KB arena).
   - `1d_flip` (`-j`): **100% Precision & 100% Recall** (`TP:31/31 TN:915/915 FP:0 Size:22`, 791 KB arena).
   - `iggp-polgrimage-goal`: **100% Precision & 100% Recall** (`TP:1000/1000 TN:25000/25000 FP:0 Size:18`, 3.27 MB arena) — **17/17 IGGP**, **10/10 `synthesis-*`**, **9/9 `noisy-*`**, **2/2 `1d_*`**, **4/4 `trains*`**, **3/3 `zendo*`**, **2/2 `robots-*`**, **2/2 `kinship-*`**, `andersen`, `imdb3`.
+
+### 2026-12-04 — Task 36: Close Remaining Bias & Builtin Parity Gaps (`sum/3`, `leq/2`)
+- Audited all `bias.pl` directives across all 51 upstream Popper 5.0.0 examples: all 11 directives (`head_pred`, `body_pred`, `type`, `direction`, `unique_type`, `only_once`, `max_vars`, `max_body`, `max_clauses`, `enable_recursion`, `enable_pi`) are implemented in `src/parser/parser.ll`, and optional/extra directives cleanly skip to `.`.
+- Added `sum/3` (alias of `add/3`, kind 28) and `leq/2` (integer `<=`, kind 30) to `src/tester/builtins.ll` for complete arithmetic builtin parity.
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 73,322 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
