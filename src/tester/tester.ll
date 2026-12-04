@@ -77,6 +77,7 @@ declare i1  @ip_kb_has_bk_rules(ptr, i32)
 declare i32 @ip_builtin_kind(ptr, i32)
 declare i1  @ip_builtin_ready(i32, i32)
 declare i32 @ip_builtin_eval(ptr, i32, ptr, i32, i32, ptr)
+declare i1  @ip_builtin_arith_eval(ptr, i32, i32, i32, ptr)
 declare i32 @ip_bitset_words(i32)
 declare void @ip_bitset_clear(ptr, i32)
 declare void @ip_bitset_set(ptr, i32)
@@ -203,9 +204,12 @@ arg.loop:
 arg.body:
   %p_v = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %k
   %v = load i32, ptr %p_v, align 4
-  %vbit = shl i32 1, %v
+  %is_const_a = icmp slt i32 %v, 0
+  %v_safe = select i1 %is_const_a, i32 0, i32 %v
+  %vbit = shl i32 1, %v_safe
   %is_b = and i32 %bound_mask, %vbit
-  %b_flag = icmp ne i32 %is_b, 0
+  %b_flag0 = icmp ne i32 %is_b, 0
+  %b_flag = or i1 %is_const_a, %b_flag0
   %u_add = select i1 %b_flag, i32 0, i32 1
   %unbound.next = add i32 %unbound, %u_add
   %is_k0 = icmp eq i32 %k, 0
@@ -219,6 +223,48 @@ arg.step:
   br label %arg.loop
 
 arg.done:
+  %is_spec_p = icmp slt i32 %pid, 0
+  br i1 %is_spec_p, label %sc.special, label %sc.normal
+
+sc.special:
+  %is_sp_cut = icmp eq i32 %pid, -1
+  br i1 %is_sp_cut, label %sc.sp.cut, label %sc.sp.chk_eq
+sc.sp.cut:
+  br label %cmp.best
+sc.sp.chk_eq:
+  %is_sp_eq = icmp eq i32 %pid, -2
+  br i1 %is_sp_eq, label %sc.sp.eq, label %sc.sp.chk_is
+sc.sp.eq:
+  %eq_rdy = icmp sle i32 %unbound, 1
+  %sc_eq = select i1 %eq_rdy, i32 2, i32 1500000
+  br label %cmp.best
+sc.sp.chk_is:
+  %is_sp_arith1 = icmp sle i32 %pid, -10
+  %is_sp_arith2 = icmp sge i32 %pid, -14
+  %is_sp_arith = and i1 %is_sp_arith1, %is_sp_arith2
+  br i1 %is_sp_arith, label %sc.sp.arith, label %sc.sp.other
+sc.sp.arith:
+  ; Z is X op Y: ready when X (arg1) and Y (arg2) are bound
+  %p_a2v = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 2
+  %a2v = load i32, ptr %p_a2v, align 4
+  %a2c = icmp slt i32 %a2v, 0
+  %a2vs = select i1 %a2c, i32 0, i32 %a2v
+  %a2vb = shl i32 1, %a2vs
+  %a2bi = and i32 %bound_mask, %a2vb
+  %a2b0 = icmp ne i32 %a2bi, 0
+  %a2b = or i1 %a2c, %a2b0
+  %ar_rdy = and i1 %a1_b, %a2b
+  %sc_ar = select i1 %ar_rdy, i32 10, i32 1500000
+  br label %cmp.best
+sc.sp.other:
+  %is_naf_s = icmp sle i32 %pid, -100
+  %sp_ab = icmp eq i32 %unbound, 0
+  %sc_naf = select i1 %sp_ab, i32 500, i32 1500000
+  %sc_cmp = select i1 %sp_ab, i32 2, i32 1500000
+  %sc_ot = select i1 %is_naf_s, i32 %sc_naf, i32 %sc_cmp
+  br label %cmp.best
+
+sc.normal:
   %is_rule_pred = call i1 @prog_defines_pred(ptr %prog, i32 %pid)
   %all_bound = icmp eq i32 %unbound, 0
   br i1 %all_bound, label %sc.all_bound, label %sc.partial
@@ -259,7 +305,7 @@ sc.kb_regular:
   br label %cmp.best
 
 cmp.best:
-  %score = phi i32 [ %sc0, %sc.all_bound ], [ %sc_ru, %sc.rule_unbound ], [ %sc_bk, %sc.builtin ], [ %sc_kb, %sc.kb_regular ]
+  %score = phi i32 [ %sc0, %sc.all_bound ], [ %sc_ru, %sc.rule_unbound ], [ %sc_bk, %sc.builtin ], [ %sc_kb, %sc.kb_regular ], [ 5, %sc.sp.cut ], [ %sc_eq, %sc.sp.eq ], [ %sc_ar, %sc.sp.arith ], [ %sc_ot, %sc.sp.other ]
   %better = icmp slt i32 %score, %best_score
   %b_idx = select i1 %better, i32 %i, i32 %best_idx
   %b_sc = select i1 %better, i32 %score, i32 %best_score
@@ -324,10 +370,21 @@ chk.bound.loop:
 chk.bound.body:
   %p_v = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %ck
   %v = load i32, ptr %p_v, align 4
+  %v_is_c = icmp slt i32 %v, 0
+  br i1 %v_is_c, label %load.const, label %chk.var.b
+
+load.const:
+  %csym0 = sub i32 0, %v
+  %csym = sub i32 %csym0, 1
+  %pgc = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 %ck
+  store i32 %csym, ptr %pgc, align 4
+  br label %chk.bound.step
+
+chk.var.b:
   %vbit = shl i32 1, %v
   %is_b = and i32 %bound_mask, %vbit
   %bf = icmp ne i32 %is_b, 0
-  %all_b.next = and i1 %all_b, %bf
+  %all_b.v = and i1 %all_b, %bf
   br i1 %bf, label %load.env, label %chk.bound.step
 
 load.env:
@@ -338,10 +395,172 @@ load.env:
   br label %chk.bound.step
 
 chk.bound.step:
+  %all_b.next = phi i1 [ %all_b, %load.const ], [ %all_b.v, %chk.var.b ], [ %all_b.v, %load.env ]
   %ck.next = add i32 %ck, 1
   br label %chk.bound.loop
 
 chk.bound.done:
+  %is_neg_pid = icmp slt i32 %pid, 0
+  br i1 %is_neg_pid, label %handle.special, label %chk.normal.pred
+
+; --- Special Prolog BK literals: ! (-1), = (-2), \= (-3), < (-4), > (-5), =< (-6), >= (-7), is (-10..-14), \+ (<= -100) ---
+handle.special:
+  %sp_is_cut = icmp eq i32 %pid, -1
+  br i1 %sp_is_cut, label %sp.cont, label %sp.chk.naf
+
+sp.cont:
+  %ok_sp_rest = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_sp_rest
+
+sp.chk.naf:
+  %sp_is_naf = icmp sle i32 %pid, -100
+  br i1 %sp_is_naf, label %sp.do.naf, label %sp.chk.eq
+
+sp.do.naf:
+  %orig_p0 = add i32 %pid, 100
+  %orig_p = sub i32 0, %orig_p0
+  %naf_cl = alloca %IpClause, align 8
+  %naf_env = alloca [16 x i32], align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr %naf_env, ptr %env, i64 64, i1 false)
+  %p_nnb = getelementptr inbounds %IpClause, ptr %naf_cl, i32 0, i32 1
+  store i32 1, ptr %p_nnb, align 4
+  %naf_lit = getelementptr inbounds %IpClause, ptr %naf_cl, i32 0, i32 3, i32 0
+  %lit_sz_n = ptrtoint ptr getelementptr (%IpLiteral, ptr null, i32 1) to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %naf_lit, ptr %lit, i64 %lit_sz_n, i1 false)
+  %p_nl_pid = getelementptr inbounds %IpLiteral, ptr %naf_lit, i32 0, i32 0
+  store i32 %orig_p, ptr %p_nl_pid, align 4
+  %naf_hit = call i1 @eval_body(ptr %kb, ptr %prog, ptr %naf_cl, ptr %naf_env, i32 %bound_mask, i32 0, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %naf_hit, label %ret.false, label %sp.cont
+
+sp.chk.eq:
+  %sp_is_eq = icmp eq i32 %pid, -2
+  br i1 %sp_is_eq, label %sp.do.eq, label %sp.chk.neq
+
+sp.do.eq:
+  %eq_v0p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %eq_v1p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %eq_v0 = load i32, ptr %eq_v0p, align 4
+  %eq_v1 = load i32, ptr %eq_v1p, align 4
+  %eq_b0c = icmp slt i32 %eq_v0, 0
+  %eq_v0s = select i1 %eq_b0c, i32 0, i32 %eq_v0
+  %eq_b0m = shl i32 1, %eq_v0s
+  %eq_b0i = and i32 %bound_mask, %eq_b0m
+  %eq_b0i_b = icmp ne i32 %eq_b0i, 0
+  %eq_b0 = or i1 %eq_b0c, %eq_b0i_b
+  %eq_b1c = icmp slt i32 %eq_v1, 0
+  %eq_v1s = select i1 %eq_b1c, i32 0, i32 %eq_v1
+  %eq_b1m = shl i32 1, %eq_v1s
+  %eq_b1i = and i32 %bound_mask, %eq_b1m
+  %eq_b1i_b = icmp ne i32 %eq_b1i, 0
+  %eq_b1 = or i1 %eq_b1c, %eq_b1i_b
+  %eq_both = and i1 %eq_b0, %eq_b1
+  br i1 %eq_both, label %sp.eq.cmp, label %sp.eq.bind
+
+sp.eq.cmp:
+  %ega0 = load i32, ptr %gargs, align 4
+  %p_ega1 = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 1
+  %ega1 = load i32, ptr %p_ega1, align 4
+  %eq_same = icmp eq i32 %ega0, %ega1
+  br i1 %eq_same, label %sp.cont, label %ret.false
+
+sp.eq.bind:
+  br i1 %eq_b0, label %sp.eq.b1, label %sp.eq.chk.b1
+
+sp.eq.b1:
+  %ega0_b = load i32, ptr %gargs, align 4
+  %p_e_v1 = getelementptr inbounds i32, ptr %env, i32 %eq_v1
+  store i32 %ega0_b, ptr %p_e_v1, align 4
+  %nbm_e1 = or i32 %bound_mask, %eq_b1m
+  %ok_e1 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %nbm_e1, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_e1
+
+sp.eq.chk.b1:
+  br i1 %eq_b1, label %sp.eq.b0, label %ret.false
+
+sp.eq.b0:
+  %p_ega1_b = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 1
+  %ega1_b = load i32, ptr %p_ega1_b, align 4
+  %p_e_v0 = getelementptr inbounds i32, ptr %env, i32 %eq_v0
+  store i32 %ega1_b, ptr %p_e_v0, align 4
+  %nbm_e0 = or i32 %bound_mask, %eq_b0m
+  %ok_e0 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %nbm_e0, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_e0
+
+sp.chk.neq:
+  %sp_is_neq = icmp eq i32 %pid, -3
+  br i1 %sp_is_neq, label %sp.do.neq, label %sp.chk.cmp
+
+sp.do.neq:
+  br i1 %all_b, label %sp.neq.go, label %ret.false
+sp.neq.go:
+  %nga0 = load i32, ptr %gargs, align 4
+  %p_nga1 = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 1
+  %nga1 = load i32, ptr %p_nga1, align 4
+  %neq_ok = icmp ne i32 %nga0, %nga1
+  br i1 %neq_ok, label %sp.cont, label %ret.false
+
+sp.chk.cmp:
+  %sp_c1 = icmp sle i32 %pid, -4
+  %sp_c2 = icmp sge i32 %pid, -7
+  %sp_is_cmp = and i1 %sp_c1, %sp_c2
+  br i1 %sp_is_cmp, label %sp.do.cmp, label %sp.chk.arith
+
+sp.do.cmp:
+  br i1 %all_b, label %sp.cmp.go, label %ret.false
+sp.cmp.go:
+  %ck_m4 = icmp eq i32 %pid, -4
+  %ck_m5 = icmp eq i32 %pid, -5
+  %ck_m6 = icmp eq i32 %pid, -6
+  %bk_c0 = select i1 %ck_m6, i32 30, i32 12
+  %bk_c1 = select i1 %ck_m5, i32 13, i32 %bk_c0
+  %bk_c = select i1 %ck_m4, i32 29, i32 %bk_c1
+  %cmp_dummy = alloca i32, align 4
+  %cmp_res = call i32 @ip_builtin_eval(ptr %kb, i32 %bk_c, ptr %gargs, i32 3, i32 0, ptr %cmp_dummy)
+  %cmp_ok = icmp ne i32 %cmp_res, 0
+  br i1 %cmp_ok, label %sp.cont, label %ret.false
+
+sp.chk.arith:
+  %sp_a1 = icmp sle i32 %pid, -10
+  %sp_a2 = icmp sge i32 %pid, -14
+  %sp_is_ar = and i1 %sp_a1, %sp_a2
+  br i1 %sp_is_ar, label %sp.do.arith, label %ret.false
+
+sp.do.arith:
+  %ar_op = sub i32 -10, %pid
+  %p_ga1_a = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 1
+  %p_ga2_a = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 2
+  %ga1_a = load i32, ptr %p_ga1_a, align 4
+  %ga2_a = load i32, ptr %p_ga2_a, align 4
+  %ar_out = alloca i32, align 4
+  %ar_ok = call i1 @ip_builtin_arith_eval(ptr %kb, i32 %ar_op, i32 %ga1_a, i32 %ga2_a, ptr %ar_out)
+  br i1 %ar_ok, label %sp.ar.bind, label %ret.false
+
+sp.ar.bind:
+  %ar_val = load i32, ptr %ar_out, align 4
+  %ar_v0p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %ar_v0 = load i32, ptr %ar_v0p, align 4
+  %ar_v0c = icmp slt i32 %ar_v0, 0
+  br i1 %ar_v0c, label %sp.ar.cmp, label %sp.ar.chk.v0
+
+sp.ar.chk.v0:
+  %ar_v0b = shl i32 1, %ar_v0
+  %ar_v0i = and i32 %bound_mask, %ar_v0b
+  %ar_v0_bound = icmp ne i32 %ar_v0i, 0
+  br i1 %ar_v0_bound, label %sp.ar.cmp, label %sp.ar.set
+
+sp.ar.cmp:
+  %ar_exp = load i32, ptr %gargs, align 4
+  %ar_eq = icmp eq i32 %ar_val, %ar_exp
+  br i1 %ar_eq, label %sp.cont, label %ret.false
+
+sp.ar.set:
+  %p_e_ar = getelementptr inbounds i32, ptr %env, i32 %ar_v0
+  store i32 %ar_val, ptr %p_e_ar, align 4
+  %nbm_ar = or i32 %bound_mask, %ar_v0b
+  %ok_ar_rest = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %nbm_ar, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_ar_rest
+
+chk.normal.pred:
   %is_rule = call i1 @prog_defines_pred(ptr %prog, i32 %pid)
   br i1 %is_rule, label %handle.rule.lit, label %handle.kb.lit
 
@@ -993,6 +1212,16 @@ bh.body:
   %hv = load i32, ptr %p_hv, align 4
   %p_ga = getelementptr inbounds i32, ptr %args, i32 %k
   %ga = load i32, ptr %p_ga, align 4
+  %hv_const = icmp slt i32 %hv, 0
+  br i1 %hv_const, label %bh.const, label %bh.var
+
+bh.const:
+  %hc0 = sub i32 0, %hv
+  %hc = sub i32 %hc0, 1
+  %hc_eq = icmp eq i32 %hc, %ga
+  br i1 %hc_eq, label %bh.keep, label %rule.step
+
+bh.var:
   %hvb = shl i32 1, %hv
   %is_b = and i32 %bm, %hvb
   %bf = icmp ne i32 %is_b, 0
@@ -1018,6 +1247,39 @@ bh.step:
   br label %bh.loop
 
 eval.cl:
+  %p_cnb_g = getelementptr inbounds %IpClause, ptr %cl, i32 0, i32 1
+  %cnb_g = load i32, ptr %p_cnb_g, align 4
+  br label %cut.scan
+
+cut.scan:
+  %ci = phi i32 [ 0, %eval.cl ], [ %ci.next, %cut.step ]
+  %cm = icmp slt i32 %ci, %cnb_g
+  br i1 %cm, label %cut.chk, label %eval.cl.normal
+
+cut.chk:
+  %p_cp = getelementptr inbounds %IpClause, ptr %cl, i32 0, i32 3, i32 %ci, i32 0
+  %cp = load i32, ptr %p_cp, align 4
+  %is_ct = icmp eq i32 %cp, -1
+  br i1 %is_ct, label %eval.cl.cut, label %cut.step
+
+cut.step:
+  %ci.next = add i32 %ci, 1
+  br label %cut.scan
+
+eval.cl.cut:
+  %all_b_sh = shl i32 1, %cnb_g
+  %all_b_m = sub i32 %all_b_sh, 1
+  %pre_sh = shl i32 1, %ci
+  %pre_m = sub i32 %pre_sh, 1
+  %hide_suf = xor i32 %all_b_m, %pre_m
+  %ok_pre = call i1 @eval_body(ptr %kb, ptr %prog, ptr %cl, ptr %env, i32 %bm, i32 %hide_suf, ptr %stack, i32 %d1, ptr %steps_left)
+  br i1 %ok_pre, label %cut.commit, label %rule.step
+
+cut.commit:
+  %ok_full = call i1 @eval_body(ptr %kb, ptr %prog, ptr %cl, ptr %env, i32 %bm, i32 0, ptr %stack, i32 %d1, ptr %steps_left)
+  ret i1 %ok_full
+
+eval.cl.normal:
   %ok = call i1 @eval_body(ptr %kb, ptr %prog, ptr %cl, ptr %env, i32 %bm, i32 0, ptr %stack, i32 %d1, ptr %steps_left)
   br i1 %ok, label %ret.true, label %rule.step
 

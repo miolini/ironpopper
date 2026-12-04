@@ -1238,3 +1238,73 @@ ret.ok:
 ret.fail:
   ret i32 0
 }
+
+; Evaluate binary integer arithmetic `out = x op y` for BK `is` expressions.
+; op: 0 = +, 1 = -, 2 = *, 3 = // (sdiv), 4 = mod (srem).
+; Returns true on success and stores interned result symbol ID into %out_sym.
+define i1 @ip_builtin_arith_eval(ptr %kb, i32 %op, i32 %x_sym, i32 %y_sym, ptr %out_sym) {
+entry:
+  %v0 = alloca i64, align 8
+  %v1 = alloca i64, align 8
+  %buf = alloca [32 x i8], align 1
+  %p_si = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %px = call ptr @ip_interner_str_ptr(ptr %p_si, i32 %x_sym)
+  %lx = call i64 @ip_interner_str_len(ptr %p_si, i32 %x_sym)
+  %py = call ptr @ip_interner_str_ptr(ptr %p_si, i32 %y_sym)
+  %ly = call i64 @ip_interner_str_len(ptr %p_si, i32 %y_sym)
+  %okx = call i1 @parse_i64(ptr %px, i64 %lx, ptr %v0)
+  %oky = call i1 @parse_i64(ptr %py, i64 %ly, ptr %v1)
+  %ok = and i1 %okx, %oky
+  br i1 %ok, label %calc, label %fail
+
+calc:
+  %x = load i64, ptr %v0, align 8
+  %y = load i64, ptr %v1, align 8
+  switch i32 %op, label %fail [
+    i32 0, label %do.add
+    i32 1, label %do.sub
+    i32 2, label %do.mul
+    i32 3, label %do.div
+    i32 4, label %do.mod
+  ]
+
+do.add:
+  %r0 = add i64 %x, %y
+  br label %emit
+
+do.sub:
+  %r1 = sub i64 %x, %y
+  br label %emit
+
+do.mul:
+  %r2 = mul i64 %x, %y
+  br label %emit
+
+do.div:
+  %dz = icmp eq i64 %y, 0
+  br i1 %dz, label %fail, label %do.div2
+do.div2:
+  %r3 = sdiv i64 %x, %y
+  br label %emit
+
+do.mod:
+  %mz = icmp eq i64 %y, 0
+  br i1 %mz, label %fail, label %do.mod2
+do.mod2:
+  %r4 = srem i64 %x, %y
+  br label %emit
+
+emit:
+  %res = phi i64 [ %r0, %do.add ], [ %r1, %do.sub ], [ %r2, %do.mul ], [ %r3, %do.div2 ], [ %r4, %do.mod2 ]
+  %len = call i64 @fmt_i64(i64 %res, ptr %buf)
+  %sid = call i32 @ip_interner_intern(ptr %p_si, ptr %buf, i64 %len)
+  %bad = icmp slt i32 %sid, 0
+  br i1 %bad, label %fail, label %ok.ret
+
+ok.ret:
+  store i32 %sid, ptr %out_sym, align 4
+  ret i1 true
+
+fail:
+  ret i1 false
+}

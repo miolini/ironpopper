@@ -382,3 +382,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `@ip_tester_is_functional` (`src/tester/tester.ll`) and wired `functional.` & `max_literals` enforcement into `src/loop/loop.ll`.
 - Implemented `@ip_combiner_solve_all_opt` (`src/combiner/combiner.ll`) and multi-solution `---`-delimited formatting in `src/loop/loop.ll` when `--all-opt` (`settings->flags & 2`) is set.
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 76,280 B, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 39: Prolog BK Rule Extensions (`\+` NAF, `!` Cut, `is` Arithmetic, `=`/`\=`/`<`/`>`/`=<`/`>=`, Constants)
+- Extended `src/parser/parser.ll` (`@map_rule_var` & `@ip_parse_bk`) to support ground constants (`-(sym_id + 1)`) and anonymous `_` variables in BK Horn rules, negation-as-failure (`\+ atom(...)`), cut (`!`), unification/inequality (`=`, `\=`), arithmetic comparisons (`<`, `>`, `=<`, `>=`), and `is` binary arithmetic (`+`, `-`, `*`, `//`, `mod`).
+- Added `@ip_builtin_arith_eval` (`+`, `-`, `*`, `//`, `mod`) to `src/tester/builtins.ll`.
+- Extended `src/tester/tester.ll` (`@select_next_lit`, `@eval_body`, `@eval_ground_goal`) to evaluate constant head/body terms, existential & ground negation-as-failure (`\+`), green/red cut commit semantics (`!`), `=`/`\=`/`<`/`>`/`=<`/`>=`, and `is` arithmetic.
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 84,051 B, `test_all.ll`, `test_gpu.mlir`).

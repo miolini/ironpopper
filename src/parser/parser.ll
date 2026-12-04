@@ -69,6 +69,8 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.out              = private unnamed_addr constant [3 x i8]  c"out"
 @.str.pos              = private unnamed_addr constant [3 x i8]  c"pos"
 @.str.neg              = private unnamed_addr constant [3 x i8]  c"neg"
+@.str.is               = private unnamed_addr constant [2 x i8]  c"is"
+@.str.mod              = private unnamed_addr constant [3 x i8]  c"mod"
 
 ; Skip whitespace and comments (% ... \n and /* ... */).
 define internal void @lex_skip_ws(ptr %lex) {
@@ -1037,8 +1039,9 @@ ret.false:
   ret i1 false
 }
 
-; Helper: map a variable symbol ID into local var_syms[0..num_vars-1] (max 16).
-; Returns var index 0..15, or -1 if full or not an uppercase variable.
+; Helper: map a term symbol ID into var index 0..15 (for [A-Z]* or _),
+; or negative constant -(sym_id + 1) for ground terms (lowercase/digits/lists).
+; Returns -2147483648 on error (empty or >16 vars).
 define internal i32 @map_rule_var(ptr %kb, i32 %sym_id, ptr %var_syms, ptr %p_nvars) {
 entry:
   %p_si = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
@@ -1052,7 +1055,31 @@ chk.up:
   %u1 = icmp uge i8 %c0, 65
   %u2 = icmp ule i8 %c0, 90
   %is_up = and i1 %u1, %u2
-  br i1 %is_up, label %search.init, label %ret.err
+  %is_und = icmp eq i8 %c0, 95 ; '_'
+  %is_var = or i1 %is_up, %is_und
+  br i1 %is_var, label %chk.anon, label %ret.const
+
+ret.const:
+  %neg_c0 = add i32 %sym_id, 1
+  %neg_c = sub i32 0, %neg_c0
+  ret i32 %neg_c
+
+chk.anon:
+  %is_s1 = icmp eq i64 %sl, 1
+  %is_anon = and i1 %is_und, %is_s1
+  br i1 %is_anon, label %add.anon, label %search.init
+
+add.anon:
+  %nva = load i32, ptr %p_nvars, align 4
+  %fulla = icmp sge i32 %nva, 16
+  br i1 %fulla, label %ret.err, label %do.add.anon
+
+do.add.anon:
+  %pnewa = getelementptr inbounds i32, ptr %var_syms, i32 %nva
+  store i32 -1, ptr %pnewa, align 4
+  %nva1 = add i32 %nva, 1
+  store i32 %nva1, ptr %p_nvars, align 4
+  ret i32 %nva
 
 search.init:
   %nv = load i32, ptr %p_nvars, align 4
@@ -1088,7 +1115,7 @@ do.add:
   ret i32 %nv
 
 ret.err:
-  ret i32 -1
+  ret i32 -2147483648
 }
 
 ; Parse bk.pl ground facts and pure Horn-clause rules into %IpKB. Returns IP_OK (0) or error code.
@@ -1103,6 +1130,10 @@ entry:
   %rule_cl = alloca %IpClause, align 8
   %var_syms = alloca [16 x i32], align 4
   %nvars = alloca i32, align 4
+  %t1_s = alloca %IpSlice, align 8
+  %t2_s = alloca %IpSlice, align 8
+  %t3_s = alloca %IpSlice, align 8
+  %op_s = alloca %IpSlice, align 8
   %l0 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 0
   %l1 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 1
   %l2 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 2
@@ -1156,7 +1187,7 @@ rh.body:
   %p_ha = getelementptr inbounds [8 x i32], ptr %args, i32 0, i32 %rhk
   %ha_s = load i32, ptr %p_ha, align 4
   %hv = call i32 @map_rule_var(ptr %kb, i32 %ha_s, ptr %var_syms, ptr %nvars)
-  %hv_bad = icmp slt i32 %hv, 0
+  %hv_bad = icmp eq i32 %hv, -2147483648
   br i1 %hv_bad, label %skip.stmt, label %rh.step
 
 rh.step:
@@ -1174,12 +1205,213 @@ rb.loop:
   br i1 %too_long, label %skip.stmt, label %rb.read
 
 rb.read:
+  %bc0 = call i8 @lex_peek(ptr %lex)
+  ; Check cut '!' (33)
+  %is_cut = icmp eq i8 %bc0, 33
+  br i1 %is_cut, label %rb.cut, label %rb.chk.naf
+
+rb.cut:
+  %ccut = call i1 @lex_expect(ptr %lex, i8 33)
+  %cut_p0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
+  %cut_p1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
+  store i32 -1, ptr %cut_p0, align 4
+  store i32 0, ptr %cut_p1, align 4
+  br label %rb.after.lit
+
+rb.chk.naf:
+  ; Check negation-as-failure '\+' (92, 43)
+  %is_bsl = icmp eq i8 %bc0, 92
+  br i1 %is_bsl, label %rb.naf, label %rb.chk.infix
+
+rb.naf:
+  %c_bs = call i1 @lex_expect(ptr %lex, i8 92)
+  %c_pl = call i1 @lex_expect(ptr %lex, i8 43)
+  br i1 %c_pl, label %rb.read.atom, label %skip.stmt
+
+rb.chk.infix:
+  ; Save lexer pos and check if first term is followed by '(' (atom) or infix op (=, \=, <, >, =<, >=, is)
+  %save_pos = load i64, ptr %l2, align 8
+  %ok_t1 = call i1 @lex_read_term(ptr %lex, ptr %t1_s)
+  br i1 %ok_t1, label %rb.peek.op, label %skip.stmt
+
+rb.peek.op:
+  %nc_op = call i8 @lex_peek(ptr %lex)
+  %is_lp_op = icmp eq i8 %nc_op, 40
+  br i1 %is_lp_op, label %rb.restore.atom, label %rb.parse.infix
+
+rb.restore.atom:
+  store i64 %save_pos, ptr %l2, align 8
+  br label %rb.read.atom
+
+rb.parse.infix:
+  ; Intern t1
+  %t1p = load ptr, ptr %t1_s, align 8
+  %p_t1l = getelementptr inbounds %IpSlice, ptr %t1_s, i32 0, i32 1
+  %t1l = load i64, ptr %p_t1l, align 8
+  %p_si_inf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %t1_sid = call i32 @ip_interner_intern(ptr %p_si_inf, ptr %t1p, i64 %t1l)
+  %v1_inf = call i32 @map_rule_var(ptr %kb, i32 %t1_sid, ptr %var_syms, ptr %nvars)
+  %v1_bad = icmp eq i32 %v1_inf, -2147483648
+  br i1 %v1_bad, label %skip.stmt, label %rb.inf.disp
+
+rb.inf.disp:
+  %op_eq = icmp eq i8 %nc_op, 61  ; '=' or '=<'
+  br i1 %op_eq, label %rb.inf.eq, label %rb.inf.chk.neq
+
+rb.inf.eq:
+  %ce1 = call i1 @lex_expect(ptr %lex, i8 61)
+  %ce2 = call i1 @lex_expect(ptr %lex, i8 60) ; '=<'
+  %eq_pid = select i1 %ce2, i32 -6, i32 -2
+  br label %rb.inf.bin.rhs
+
+rb.inf.chk.neq:
+  %op_bs = icmp eq i8 %nc_op, 92 ; '\='
+  br i1 %op_bs, label %rb.inf.neq, label %rb.inf.chk.lt
+
+rb.inf.neq:
+  %cn1 = call i1 @lex_expect(ptr %lex, i8 92)
+  %cn2 = call i1 @lex_expect(ptr %lex, i8 61)
+  br i1 %cn2, label %rb.inf.neq.ok, label %skip.stmt
+rb.inf.neq.ok:
+  br label %rb.inf.bin.rhs
+
+rb.inf.chk.lt:
+  %op_lt = icmp eq i8 %nc_op, 60 ; '<'
+  br i1 %op_lt, label %rb.inf.lt, label %rb.inf.chk.gt
+rb.inf.lt:
+  %clt1 = call i1 @lex_expect(ptr %lex, i8 60)
+  br label %rb.inf.bin.rhs
+
+rb.inf.chk.gt:
+  %op_gt = icmp eq i8 %nc_op, 62 ; '>' or '>='
+  br i1 %op_gt, label %rb.inf.gt, label %rb.inf.chk.is
+rb.inf.gt:
+  %cgt1 = call i1 @lex_expect(ptr %lex, i8 62)
+  %cgt2 = call i1 @lex_expect(ptr %lex, i8 61)
+  %gt_pid = select i1 %cgt2, i32 -7, i32 -5
+  br label %rb.inf.bin.rhs
+
+rb.inf.bin.rhs:
+  %bin_pid = phi i32 [ %eq_pid, %rb.inf.eq ], [ -3, %rb.inf.neq.ok ], [ -4, %rb.inf.lt ], [ %gt_pid, %rb.inf.gt ]
+  %ok_t2b = call i1 @lex_read_term(ptr %lex, ptr %t2_s)
+  br i1 %ok_t2b, label %rb.inf.bin.emit, label %skip.stmt
+
+rb.inf.bin.emit:
+  %t2bp = load ptr, ptr %t2_s, align 8
+  %p_t2bl = getelementptr inbounds %IpSlice, ptr %t2_s, i32 0, i32 1
+  %t2bl = load i64, ptr %p_t2bl, align 8
+  %t2b_sid = call i32 @ip_interner_intern(ptr %p_si_inf, ptr %t2bp, i64 %t2bl)
+  %v2_inf = call i32 @map_rule_var(ptr %kb, i32 %t2b_sid, ptr %var_syms, ptr %nvars)
+  %v2_bad = icmp eq i32 %v2_inf, -2147483648
+  br i1 %v2_bad, label %skip.stmt, label %rb.inf.bin.st
+
+rb.inf.bin.st:
+  %ib0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
+  %ib1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
+  %iba0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 0
+  %iba1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 1
+  store i32 %bin_pid, ptr %ib0, align 4
+  store i32 2, ptr %ib1, align 4
+  store i32 %v1_inf, ptr %iba0, align 4
+  store i32 %v2_inf, ptr %iba1, align 4
+  br label %rb.after.lit
+
+rb.inf.chk.is:
+  %ok_isw = call i1 @lex_read_term(ptr %lex, ptr %op_s)
+  br i1 %ok_isw, label %rb.inf.is.cmp, label %skip.stmt
+
+rb.inf.is.cmp:
+  %iswp = load ptr, ptr %op_s, align 8
+  %p_iswl = getelementptr inbounds %IpSlice, ptr %op_s, i32 0, i32 1
+  %iswl = load i64, ptr %p_iswl, align 8
+  %is_kw_is = call i1 @ip_bytes_eq(ptr %iswp, i64 %iswl, ptr @.str.is, i64 2)
+  br i1 %is_kw_is, label %rb.inf.is.t2, label %skip.stmt
+
+rb.inf.is.t2:
+  %ok_t2a = call i1 @lex_read_term(ptr %lex, ptr %t2_s)
+  br i1 %ok_t2a, label %rb.inf.is.op, label %skip.stmt
+
+rb.inf.is.op:
+  %aop_c = call i8 @lex_peek(ptr %lex)
+  %is_ap = icmp eq i8 %aop_c, 43 ; '+'
+  br i1 %is_ap, label %rb.is.add, label %rb.is.csub
+rb.is.add:
+  %ca1 = call i1 @lex_expect(ptr %lex, i8 43)
+  br label %rb.is.t3
+rb.is.csub:
+  %is_asub = icmp eq i8 %aop_c, 45 ; '-'
+  br i1 %is_asub, label %rb.is.sub, label %rb.is.cmul
+rb.is.sub:
+  %cs1 = call i1 @lex_expect(ptr %lex, i8 45)
+  br label %rb.is.t3
+rb.is.cmul:
+  %is_amul = icmp eq i8 %aop_c, 42 ; '*'
+  br i1 %is_amul, label %rb.is.mul, label %rb.is.cdiv
+rb.is.mul:
+  %cm1 = call i1 @lex_expect(ptr %lex, i8 42)
+  br label %rb.is.t3
+rb.is.cdiv:
+  %is_adiv = icmp eq i8 %aop_c, 47 ; '//'
+  br i1 %is_adiv, label %rb.is.div, label %rb.is.cmod
+rb.is.div:
+  %cd1 = call i1 @lex_expect(ptr %lex, i8 47)
+  %cd2 = call i1 @lex_expect(ptr %lex, i8 47)
+  br label %rb.is.t3
+rb.is.cmod:
+  %ok_mw = call i1 @lex_read_term(ptr %lex, ptr %op_s)
+  br i1 %ok_mw, label %rb.is.mod.chk, label %skip.stmt
+rb.is.mod.chk:
+  %mwp = load ptr, ptr %op_s, align 8
+  %p_mwl = getelementptr inbounds %IpSlice, ptr %op_s, i32 0, i32 1
+  %mwl = load i64, ptr %p_mwl, align 8
+  %is_kw_mod = call i1 @ip_bytes_eq(ptr %mwp, i64 %mwl, ptr @.str.mod, i64 3)
+  br i1 %is_kw_mod, label %rb.is.t3, label %skip.stmt
+
+rb.is.t3:
+  %is_pid = phi i32 [ -10, %rb.is.add ], [ -11, %rb.is.sub ], [ -12, %rb.is.mul ], [ -13, %rb.is.div ], [ -14, %rb.is.mod.chk ]
+  %ok_t3a = call i1 @lex_read_term(ptr %lex, ptr %t3_s)
+  br i1 %ok_t3a, label %rb.is.emit, label %skip.stmt
+
+rb.is.emit:
+  %t2ap = load ptr, ptr %t2_s, align 8
+  %p_t2al = getelementptr inbounds %IpSlice, ptr %t2_s, i32 0, i32 1
+  %t2al = load i64, ptr %p_t2al, align 8
+  %t2a_sid = call i32 @ip_interner_intern(ptr %p_si_inf, ptr %t2ap, i64 %t2al)
+  %v2_is = call i32 @map_rule_var(ptr %kb, i32 %t2a_sid, ptr %var_syms, ptr %nvars)
+  %t3ap = load ptr, ptr %t3_s, align 8
+  %p_t3al = getelementptr inbounds %IpSlice, ptr %t3_s, i32 0, i32 1
+  %t3al = load i64, ptr %p_t3al, align 8
+  %t3a_sid = call i32 @ip_interner_intern(ptr %p_si_inf, ptr %t3ap, i64 %t3al)
+  %v3_is = call i32 @map_rule_var(ptr %kb, i32 %t3a_sid, ptr %var_syms, ptr %nvars)
+  %is_b1 = icmp eq i32 %v2_is, -2147483648
+  %is_b2 = icmp eq i32 %v3_is, -2147483648
+  %is_bad = or i1 %is_b1, %is_b2
+  br i1 %is_bad, label %skip.stmt, label %rb.is.st
+
+rb.is.st:
+  %ia0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
+  %ia1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
+  %iaa0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 0
+  %iaa1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 1
+  %iaa2 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 2
+  store i32 %is_pid, ptr %ia0, align 4
+  store i32 3, ptr %ia1, align 4
+  store i32 %v1_inf, ptr %iaa0, align 4
+  store i32 %v2_is, ptr %iaa1, align 4
+  store i32 %v3_is, ptr %iaa2, align 4
+  br label %rb.after.lit
+
+rb.read.atom:
+  %is_naf_atom = phi i1 [ true, %rb.naf ], [ false, %rb.restore.atom ]
   %bar = call i32 @parse_ground_atom(ptr %kb, ptr %lex, ptr %bpid, ptr %bargs)
   %bar_bad = icmp sle i32 %bar, 0
   br i1 %bar_bad, label %skip.stmt, label %rb.map.init
 
 rb.map.init:
-  %bpid_v = load i32, ptr %bpid, align 4
+  %bpid_raw = load i32, ptr %bpid, align 4
+  %bpid_p100 = add i32 %bpid_raw, 100
+  %bpid_neg = sub i32 0, %bpid_p100
+  %bpid_v = select i1 %is_naf_atom, i32 %bpid_neg, i32 %bpid_raw
   %bl0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
   %bl1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
   store i32 %bpid_v, ptr %bl0, align 4
@@ -1195,7 +1427,7 @@ rb.map.body:
   %p_ba = getelementptr inbounds [8 x i32], ptr %bargs, i32 0, i32 %bk
   %ba_s = load i32, ptr %p_ba, align 4
   %bv = call i32 @map_rule_var(ptr %kb, i32 %ba_s, ptr %var_syms, ptr %nvars)
-  %bv_bad = icmp slt i32 %bv, 0
+  %bv_bad = icmp eq i32 %bv, -2147483648
   br i1 %bv_bad, label %skip.stmt, label %rb.map.step
 
 rb.map.step:
