@@ -415,3 +415,8 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added `--max-literals N` flag to `hosts/posix/ironpopper.ll` (wired to `%IpSettings` field 6).
 - Implemented pure `no_std` `@parse_f64` and `@fmt_f64` in `src/tester/builtins.ll`, adding decimal floating-point fallback to `<`, `>`, `=<`, `>=`, `gt`, `geq`, `lt`, `leq` and `is` (`+`, `-`, `*`, `/`).
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 93,362 B, 100% LLVM IR CLI, 16/16 tests).
+
+### 2026-12-04 — Task 44: `findall/3` Support in BK Horn Rules
+- Extended `src/parser/parser.ll` (`@ip_parse_bk`) to parse `findall(TemplateVar, pred(A0, ...), ListVar)` inside BK rule bodies (encoded as `pred_id = -(goal_pid + 1000)`).
+- Implemented `no_std` `findall/3` list collection & canonical Prolog list interning (`[v1,v2,...]` / `[]`) in `src/tester/tester.ll` (`sp.do.findall`).
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 96,426 B, 16/16 tests).

@@ -70,6 +70,9 @@
 }
 
 declare ptr @ip_kb_pred_info(ptr, i32)
+declare ptr @ip_interner_str_ptr(ptr, i32)
+declare i64 @ip_interner_str_len(ptr, i32)
+declare i32 @ip_interner_intern(ptr, ptr, i64)
 declare i1  @ip_kb_has_fact(ptr, i32, ptr)
 declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
 declare i32 @ip_kb_arg1_bucket(ptr, i32, i32)
@@ -257,11 +260,13 @@ sc.sp.arith:
   %sc_ar = select i1 %ar_rdy, i32 10, i32 1500000
   br label %cmp.best
 sc.sp.other:
+  %is_fa_s = icmp sle i32 %pid, -1000
   %is_naf_s = icmp sle i32 %pid, -100
   %sp_ab = icmp eq i32 %unbound, 0
   %sc_naf = select i1 %sp_ab, i32 500, i32 1500000
   %sc_cmp = select i1 %sp_ab, i32 2, i32 1500000
-  %sc_ot = select i1 %is_naf_s, i32 %sc_naf, i32 %sc_cmp
+  %sc_ot0 = select i1 %is_naf_s, i32 %sc_naf, i32 %sc_cmp
+  %sc_ot = select i1 %is_fa_s, i32 600, i32 %sc_ot0
   br label %cmp.best
 
 sc.normal:
@@ -413,6 +418,147 @@ sp.cont:
   ret i1 %ok_sp_rest
 
 sp.chk.naf:
+  %sp_is_fa = icmp sle i32 %pid, -1000
+  br i1 %sp_is_fa, label %sp.do.findall, label %sp.chk.naf2
+
+sp.do.findall:
+  ; findall(tmpl_v, orig_p(args[0..gar-1]), list_v)
+  %fa_op0 = add i32 %pid, 1000
+  %fa_op = sub i32 0, %fa_op0
+  %fa_gar = sub i32 %arity, 2
+  %fa_gar1 = add i32 %fa_gar, 1
+  %p_ftv_e = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %fa_gar
+  %p_flv_e = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %fa_gar1
+  %fa_tv = load i32, ptr %p_ftv_e, align 4
+  %fa_lv = load i32, ptr %p_flv_e, align 4
+  %fa_pi = call ptr @ip_kb_pred_info(ptr %kb, i32 %fa_op)
+  %p_fa_fc = getelementptr inbounds %IpPredInfo, ptr %fa_pi, i32 0, i32 8
+  %p_fa_farr = getelementptr inbounds %IpPredInfo, ptr %fa_pi, i32 0, i32 10
+  %fa_fc = load i32, ptr %p_fa_fc, align 4
+  %fa_farr = load ptr, ptr %p_fa_farr, align 8
+  %fa_buf = alloca [4096 x i8], align 1
+  store i8 91, ptr %fa_buf, align 1 ; '['
+  %p_si_fa2 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  br label %fa.floop
+
+fa.floop:
+  %ffi = phi i32 [ 0, %sp.do.findall ], [ %ffi.next, %fa.fstep ]
+  %fpos = phi i64 [ 1, %sp.do.findall ], [ %fpos.next, %fa.fstep ]
+  %facnt = phi i32 [ 0, %sp.do.findall ], [ %facnt.next, %fa.fstep ]
+  %ffm = icmp slt i32 %ffi, %fa_fc
+  br i1 %ffm, label %fa.chk.init, label %fa.finish
+
+fa.chk.init:
+  %ff_off = mul i32 %ffi, %fa_gar
+  br label %fa.chk.loop
+
+fa.chk.loop:
+  %fk = phi i32 [ 0, %fa.chk.init ], [ %fk.next, %fa.chk.step ]
+  %fval = phi i32 [ -1, %fa.chk.init ], [ %fval.next, %fa.chk.step ]
+  %fkm = icmp slt i32 %fk, %fa_gar
+  br i1 %fkm, label %fa.chk.body, label %fa.append
+
+fa.chk.body:
+  %f_idx = add i32 %ff_off, %fk
+  %p_farg = getelementptr inbounds i32, ptr %fa_farr, i32 %f_idx
+  %farg = load i32, ptr %p_farg, align 4
+  %p_lv_k = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %fk
+  %lv_k = load i32, ptr %p_lv_k, align 4
+  %is_tmpl = icmp eq i32 %lv_k, %fa_tv
+  br i1 %is_tmpl, label %fa.cap.t, label %fa.chk.b
+
+fa.cap.t:
+  br label %fa.chk.step
+
+fa.chk.b:
+  %lvk_c = icmp slt i32 %lv_k, 0
+  %lvk_s = select i1 %lvk_c, i32 0, i32 %lv_k
+  %lvk_b = shl i32 1, %lvk_s
+  %lvk_bi = and i32 %bound_mask, %lvk_b
+  %lvk_isb0 = icmp ne i32 %lvk_bi, 0
+  %lvk_isb = or i1 %lvk_c, %lvk_isb0
+  br i1 %lvk_isb, label %fa.cmp.b, label %fa.chk.step
+
+fa.cmp.b:
+  %p_gak = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 %fk
+  %gak = load i32, ptr %p_gak, align 4
+  %f_eq = icmp eq i32 %farg, %gak
+  br i1 %f_eq, label %fa.chk.step, label %fa.miss
+
+fa.chk.step:
+  %fval.next = phi i32 [ %farg, %fa.cap.t ], [ %fval, %fa.chk.b ], [ %fval, %fa.cmp.b ]
+  %fk.next = add i32 %fk, 1
+  br label %fa.chk.loop
+
+fa.append:
+  %has_fv = icmp sge i32 %fval, 0
+  br i1 %has_fv, label %fa.do.app, label %fa.miss
+
+fa.do.app:
+  %fsp = call ptr @ip_interner_str_ptr(ptr %p_si_fa2, i32 %fval)
+  %fsl = call i64 @ip_interner_str_len(ptr %p_si_fa2, i32 %fval)
+  %need_c = icmp sgt i32 %facnt, 0
+  %c_add = select i1 %need_c, i64 1, i64 0
+  %fend0 = add i64 %fpos, %c_add
+  %fend1 = add i64 %fend0, %fsl
+  %f_fit = icmp ult i64 %fend1, 4094
+  br i1 %f_fit, label %fa.wr.c, label %fa.miss
+
+fa.wr.c:
+  br i1 %need_c, label %fa.put.c, label %fa.put.s
+
+fa.put.c:
+  %p_facm = getelementptr inbounds [4096 x i8], ptr %fa_buf, i64 0, i64 %fpos
+  store i8 44, ptr %p_facm, align 1 ; ','
+  br label %fa.put.s
+
+fa.put.s:
+  %p_fs = getelementptr inbounds [4096 x i8], ptr %fa_buf, i64 0, i64 %fend0
+  call void @llvm.memcpy.p0.p0.i64(ptr %p_fs, ptr %fsp, i64 %fsl, i1 false)
+  %facnt1 = add i32 %facnt, 1
+  br label %fa.fstep
+
+fa.miss:
+  br label %fa.fstep
+
+fa.fstep:
+  %fpos.next = phi i64 [ %fend1, %fa.put.s ], [ %fpos, %fa.miss ]
+  %facnt.next = phi i32 [ %facnt1, %fa.put.s ], [ %facnt, %fa.miss ]
+  %ffi.next = add i32 %ffi, 1
+  br label %fa.floop
+
+fa.finish:
+  %p_frb = getelementptr inbounds [4096 x i8], ptr %fa_buf, i64 0, i64 %fpos
+  store i8 93, ptr %p_frb, align 1 ; ']'
+  %fa_len = add i64 %fpos, 1
+  %fa_lsid = call i32 @ip_interner_intern(ptr %p_si_fa2, ptr %fa_buf, i64 %fa_len)
+  %fa_lbad = icmp slt i32 %fa_lsid, 0
+  br i1 %fa_lbad, label %ret.false, label %fa.bind
+
+fa.bind:
+  %falv_c = icmp slt i32 %fa_lv, 0
+  br i1 %falv_c, label %fa.cmp.l, label %fa.chk.lb
+
+fa.chk.lb:
+  %falv_b = shl i32 1, %fa_lv
+  %falv_bi = and i32 %bound_mask, %falv_b
+  %falv_isb = icmp ne i32 %falv_bi, 0
+  br i1 %falv_isb, label %fa.cmp.l, label %fa.set.l
+
+fa.cmp.l:
+  %p_gal = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 %fa_gar1
+  %gal = load i32, ptr %p_gal, align 4
+  %fa_leq = icmp eq i32 %fa_lsid, %gal
+  br i1 %fa_leq, label %sp.cont, label %ret.false
+
+fa.set.l:
+  %p_e_fl = getelementptr inbounds i32, ptr %env, i32 %fa_lv
+  store i32 %fa_lsid, ptr %p_e_fl, align 4
+  %nbm_fl = or i32 %bound_mask, %falv_b
+  %ok_fl_rest = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %nbm_fl, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_fl_rest
+
+sp.chk.naf2:
   %sp_is_naf = icmp sle i32 %pid, -100
   br i1 %sp_is_naf, label %sp.do.naf, label %sp.chk.eq
 

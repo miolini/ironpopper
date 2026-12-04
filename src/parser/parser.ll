@@ -75,6 +75,7 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.neg              = private unnamed_addr constant [3 x i8]  c"neg"
 @.str.is               = private unnamed_addr constant [2 x i8]  c"is"
 @.str.mod              = private unnamed_addr constant [3 x i8]  c"mod"
+@.str.findall          = private unnamed_addr constant [7 x i8]  c"findall"
 @.str.body_literal     = private unnamed_addr constant [12 x i8] c"body_literal"
 @.str.count            = private unnamed_addr constant [5 x i8]  c"count"
 
@@ -1506,7 +1507,83 @@ rb.chk.infix:
 rb.peek.op:
   %nc_op = call i8 @lex_peek(ptr %lex)
   %is_lp_op = icmp eq i8 %nc_op, 40
-  br i1 %is_lp_op, label %rb.restore.atom, label %rb.parse.infix
+  br i1 %is_lp_op, label %rb.chk.findall, label %rb.parse.infix
+
+rb.chk.findall:
+  %fap0 = load ptr, ptr %t1_s, align 8
+  %p_fal0 = getelementptr inbounds %IpSlice, ptr %t1_s, i32 0, i32 1
+  %fal0 = load i64, ptr %p_fal0, align 8
+  %is_fa_kw = call i1 @ip_bytes_eq(ptr %fap0, i64 %fal0, ptr @.str.findall, i64 7)
+  br i1 %is_fa_kw, label %rb.parse.findall, label %rb.restore.atom
+
+rb.parse.findall:
+  %fa_lp = call i1 @lex_expect(ptr %lex, i8 40)
+  %fa_ok1 = call i1 @lex_read_term(ptr %lex, ptr %t2_s) ; template var
+  %fa_c1 = call i1 @lex_expect(ptr %lex, i8 44)
+  %fa_gar = call i32 @parse_ground_atom(ptr %kb, ptr %lex, ptr %bpid, ptr %bargs)
+  %fa_c2 = call i1 @lex_expect(ptr %lex, i8 44)
+  %fa_ok2 = call i1 @lex_read_term(ptr %lex, ptr %t3_s) ; list var
+  %fa_rp = call i1 @lex_expect(ptr %lex, i8 41)
+  %fa_g1 = icmp sgt i32 %fa_gar, 0
+  %fa_g2 = icmp sle i32 %fa_gar, 6
+  %fa_ga = and i1 %fa_g1, %fa_g2
+  %fa_t12 = and i1 %fa_ok1, %fa_ok2
+  %fa_all = and i1 %fa_ga, %fa_t12
+  br i1 %fa_all, label %rb.fa.emit, label %skip.stmt
+
+rb.fa.emit:
+  %fa_gpid0 = load i32, ptr %bpid, align 4
+  %fa_p1000 = add i32 %fa_gpid0, 1000
+  %fa_enc = sub i32 0, %fa_p1000
+  %fa_tot_ar = add i32 %fa_gar, 2
+  %fa_l0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
+  %fa_l1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
+  store i32 %fa_enc, ptr %fa_l0, align 4
+  store i32 %fa_tot_ar, ptr %fa_l1, align 4
+  br label %rb.fa.mloop
+
+rb.fa.mloop:
+  %fak = phi i32 [ 0, %rb.fa.emit ], [ %fak.next, %rb.fa.mstep ]
+  %fam = icmp slt i32 %fak, %fa_gar
+  br i1 %fam, label %rb.fa.mbody, label %rb.fa.tail
+
+rb.fa.mbody:
+  %p_fab = getelementptr inbounds [8 x i32], ptr %bargs, i32 0, i32 %fak
+  %fab_s = load i32, ptr %p_fab, align 4
+  %fab_v = call i32 @map_rule_var(ptr %kb, i32 %fab_s, ptr %var_syms, ptr %nvars)
+  %fab_bad = icmp eq i32 %fab_v, -2147483648
+  br i1 %fab_bad, label %skip.stmt, label %rb.fa.mstep
+
+rb.fa.mstep:
+  %p_fav = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 %fak
+  store i32 %fab_v, ptr %p_fav, align 4
+  %fak.next = add i32 %fak, 1
+  br label %rb.fa.mloop
+
+rb.fa.tail:
+  %p_si_fa = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %fat2p = load ptr, ptr %t2_s, align 8
+  %p_fat2l = getelementptr inbounds %IpSlice, ptr %t2_s, i32 0, i32 1
+  %fat2l = load i64, ptr %p_fat2l, align 8
+  %fat2_sid = call i32 @ip_interner_intern(ptr %p_si_fa, ptr %fat2p, i64 %fat2l)
+  %fa_tv = call i32 @map_rule_var(ptr %kb, i32 %fat2_sid, ptr %var_syms, ptr %nvars)
+  %fat3p = load ptr, ptr %t3_s, align 8
+  %p_fat3l = getelementptr inbounds %IpSlice, ptr %t3_s, i32 0, i32 1
+  %fat3l = load i64, ptr %p_fat3l, align 8
+  %fat3_sid = call i32 @ip_interner_intern(ptr %p_si_fa, ptr %fat3p, i64 %fat3l)
+  %fa_lv = call i32 @map_rule_var(ptr %kb, i32 %fat3_sid, ptr %var_syms, ptr %nvars)
+  %fa_b1 = icmp eq i32 %fa_tv, -2147483648
+  %fa_b2 = icmp eq i32 %fa_lv, -2147483648
+  %fa_b = or i1 %fa_b1, %fa_b2
+  br i1 %fa_b, label %skip.stmt, label %rb.fa.fin
+
+rb.fa.fin:
+  %fa_gar1 = add i32 %fa_gar, 1
+  %p_ftv = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 %fa_gar
+  %p_flv = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 %fa_gar1
+  store i32 %fa_tv, ptr %p_ftv, align 4
+  store i32 %fa_lv, ptr %p_flv, align 4
+  br label %rb.after.lit
 
 rb.restore.atom:
   store i64 %save_pos, ptr %l2, align 8
