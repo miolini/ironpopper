@@ -60,7 +60,7 @@ $(WASM_OBJ): $(LINKED_BC)
 	$(LLC) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown -filetype=obj $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc -o $@
 
 $(WASM_BIN): $(WASM_OBJ)
-	$(WASM_LD) --no-entry --export-dynamic --export=__heap_base -z stack-size=262144 --initial-memory=33554432 --max-memory=67108864 --allow-undefined-file=/dev/null $< -o $@
+	$(WASM_LD) --no-entry --export-dynamic --export=__heap_base -z stack-size=1048576 --initial-memory=33554432 --max-memory=67108864 --allow-undefined-file=/dev/null $< -o $@
 	@echo "[OK] Linked zero-import no_std WASM binary: $(WASM_BIN) ($$(wc -c < $(WASM_BIN) | tr -d ' ') bytes)"
 
 wasm: $(WASM_BIN)

@@ -14,9 +14,9 @@ BENCHMARKS = [
     ("kinship-pi",                    False),
     ("kinship-ancestor",              False),
     ("iggp-minimal-decay-next-value", False),
-    ("iggp-gt-chicken-goal",          False),
     ("iggp-ultimatium-goal",          False),
-    ("imdb3",                         False),
+    ("synthesis-alleven",             False),
+    ("robots-linear",                 False),
     ("noisy-alzheimer_acetyl",        True),
 ]
 

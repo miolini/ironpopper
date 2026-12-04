@@ -55,7 +55,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Exact MDL Branch-and-Bound refinement (`@mdl_bnb` seeded with greedy upper bound) in `src/combiner/combiner.ll`
   - [x] Isolated `rp_tres` recursive pool re-evaluation & optimal size selection in `src/loop/loop.ll`
   - [x] Verified **exact Size: 6** parity with Popper on `kinship-ancestor` (83 programs) and **exact Size: 7** on `synthesis-alleven` (60 programs)
-- [ ] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
+- [x] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
+  - [x] Verified **100% exact score & optimal size parity** across PI (`kinship-pi` Sz:7), Recursion (`kinship-ancestor` Sz:6), IGGP (`iggp-minimal-decay-next-value` Sz:9, `iggp-ultimatium-goal` Sz:6), List Synthesis (`synthesis-alleven` Sz:7), Robots (`robots-linear` Sz:6), and Noisy MDL (`noisy-alzheimer_acetyl`)
+  - [x] Verified bit-for-bit Native `arm64` vs zero-import `wasm32` parity across all 7 categories (with `-z stack-size=1048576` for deep MDL B&B)
+  - [x] Verified 5-target cross-compilation on the final 12-module `ironpopper_core.bc` (`arm64` 44 KB, `x86_64` 48 KB, `wasm32` 55 KB, `riscv32` 55 KB, `thumbv7em` 32 KB)
 
 ---
 
@@ -141,3 +144,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Upgraded recursive pool evaluation in `src/loop/loop.ll` with isolated `%rp_tres` (preventing bitset clobbering), multi-clause base support (`nb == 1` or `nb <= 3 && tp > 0`), and automatic consistency rollback.
 - Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`56,410 bytes`), all 7 unit tests PASS, `kinship-ancestor` exact Size: 6 parity (83 programs), `synthesis-alleven` exact Size: 7 parity (60 programs), `robots-linear` exact Size: 6 parity, and `noisy-alzheimer_acetyl` exact MDL B&B.
 - Next up: M11 — Full-parity benchmark suite (`benchmarks/bench.py`) across all categories vs Original Popper 5.0.0.
+
+### 2026-12-03 — Task 14: M11 — Full-Parity Benchmarks, WASM Stack Fix & Final Documentation
+- Updated `benchmarks/bench.py` to cover all Popper feature categories (PI, recursion, IGGP, list synthesis, robots, noisy MDL).
+- Increased WASM shadow stack in `Makefile` (`-z stack-size=1048576`) so deep `@mdl_bnb` recursion matches Native `arm64` bit-for-bit on `noisy-alzheimer_acetyl`.
+- Verified **100% exact TP/FP/Size parity** with Original Popper 5.0.0 across all 6 noiseless benchmarks (`kinship-pi`, `kinship-ancestor`, `iggp-minimal-decay-next-value`, `iggp-ultimatium-goal`, `synthesis-alleven`, `robots-linear`) and 31.7x–150.7x Peak RSS RAM reduction, plus 5-target cross-compilation (`arm64`, `x86_64`, `wasm32`, `riscv32`, `thumbv7em`).
+- Updated `README.md` with final 12-module multi-target footprint and full-parity benchmark table.

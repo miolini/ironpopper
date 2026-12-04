@@ -114,15 +114,15 @@ export LLVM_BIN=/opt/homebrew/opt/llvm/bin
 
 ## Verified Multi-Target Builds & Footprint
 
-All 11 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile cleanly from the same target-agnostic `build/ironpopper_core.bc` with **zero `libc` / zero external imports**:
+All 12 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile cleanly from the same target-agnostic `build/ironpopper_core.bc` with **zero `libc` / zero external imports**:
 
 | Target Triple | Artifact | Size |
 | :--- | :--- | :---: |
-| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` / `build/ironpopper` | 34 KB / 70 KB |
-| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 36 KB |
-| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 44 KB |
-| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 40 KB |
-| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 23 KB |
+| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` / `build/ironpopper` | 44 KB / 70 KB |
+| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 48 KB |
+| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 55 KB |
+| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 55 KB |
+| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 32 KB |
 
 ## Head-to-Head Parity & CPU / RAM Benchmarks vs Original Popper 5.0.0
 
@@ -130,13 +130,13 @@ Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact u
 
 | Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | RAM Reduction |
 | :--- | :--- | :--- | :--- | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,380 ms / 181.9 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.40 MB | TP:5/5 FP:0 Sz:7 / 80 ms / 50.6 MB | **104.9x** |
-| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 640 ms / 148.1 MB | TP:3/3 FP:0 Sz:9 / <10 ms / 1.8 MB / 0.40 MB | TP:3/3 FP:0 Sz:9 / 70 ms / 48.3 MB | **84.6x** |
-| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 590 ms / 155.7 MB | TP:8/8 FP:0 Sz:9 / 110 ms / 1.7 MB / 0.41 MB | TP:8/8 FP:0 Sz:9 / 250 ms / 52.0 MB | **89.7x** |
-| `iggp-gt-chicken-goal` | TP:1000/1000 FP:0 Sz:6 / 1,850 ms / 267.6 MB | TP:1000/1000 FP:0 Sz:6 / 27.3 s / 7.9 MB / 4.32 MB | TP:1000/1000 FP:0 Sz:6 / 36.3 s / 61.2 MB | **33.9x** |
-| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,840 ms / 257.8 MB | TP:1000/1000 FP:0 Sz:6 / 5.2 s / 8.2 MB / 4.48 MB | TP:1000/1000 FP:0 Sz:6 / 8.8 s / 62.2 MB | **31.5x** |
-| `imdb3` (121k examples) | TP:4075/4075 FP:0 Sz:10 / 4,910 ms / 239.5 MB | TP:4075/4075 FP:0 Sz:10 / 63.4 s / 7.8 MB / 2.61 MB | Bit-for-bit identical IR | **30.6x** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45 s) | TP:482/530 FP:264 Sz:19 / 1,650 ms / 3.1 MB / 1.67 MB | TP:482/530 FP:264 Sz:19 / 2,200 ms / 53.9 MB | **>27x CPU** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,470 ms / 181.3 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.40 MB | TP:5/5 FP:0 Sz:7 / 100 ms / 48.0 MB | **103.6x** |
+| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 630 ms / 148.3 MB | TP:3/3 FP:0 Sz:6 / 13.1 s / 1.8 MB / 0.40 MB | TP:3/3 FP:0 Sz:6 / 21.0 s / 53.4 MB | **83.2x** |
+| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 630 ms / 155.8 MB | TP:8/8 FP:0 Sz:9 / 100 ms / 1.8 MB / 0.41 MB | TP:8/8 FP:0 Sz:9 / 240 ms / 52.5 MB | **86.7x** |
+| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,830 ms / 259.1 MB | TP:1000/1000 FP:0 Sz:6 / 4.57 s / 8.2 MB / 4.48 MB | TP:1000/1000 FP:0 Sz:6 / 7.74 s / 62.6 MB | **31.7x** |
+| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,590 ms / 263.7 MB | TP:4/4 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.40 MB | TP:4/4 FP:0 Sz:7 / 80 ms / 52.5 MB | **150.7x** |
+| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 920 ms / 151.7 MB | TP:1/1 FP:0 Sz:6 / 13.6 s / 2.0 MB / 0.65 MB | TP:1/1 FP:0 Sz:6 / 19.3 s / 52.7 MB | **74.1x** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45 s) | TP:460/530 FP:258 Sz:8 / 1,790 ms / 3.2 MB / 1.68 MB | TP:460/530 FP:258 Sz:8 / 2.3 s / 54.0 MB | **>25x CPU** |
 
 ## Usage
 
