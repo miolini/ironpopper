@@ -804,8 +804,8 @@ nl.after.recpool:
   br i1 %learn_spec, label %nl.add.ng, label %nl.try.joiner
 
 nl.try.joiner:
-  ; When -j (joiner) is enabled and candidate is inconsistent with tp > 0 and nb <= 3:
-  %jn_nb_ok = icmp sle i32 %nb, 3
+  ; When -j (joiner) is enabled and candidate is inconsistent with tp > 0 and nb <= 4:
+  %jn_nb_ok = icmp sle i32 %nb, 4
   %jn_not_rec = xor i1 %is_rec, true
   %jn_ok1 = and i1 %use_joiner, %jn_nb_ok
   %jn_ok = and i1 %jn_ok1, %jn_not_rec

@@ -279,6 +279,112 @@ var.done:
   ret i32 %cur_cnt
 }
 
+; Compute 64-bit bitmask of type IDs reachable from head_pred's argument types
+; via active non-empty body predicates (fixpoint). Any type ID >= 64 is treated as reachable.
+define internal i64 @compute_reachable_types(ptr %kb, ptr %bkcons, i32 %head_pid, i32 %head_ar) {
+entry:
+  %hinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %head_pid)
+  %p_hht = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 4
+  %hht = load i32, ptr %p_hht, align 4
+  %has_ht = icmp ne i32 %hht, 0
+  br i1 %has_ht, label %seed.loop, label %ret.all
+
+seed.loop:
+  %hk = phi i32 [ 0, %entry ], [ %hk.next, %seed.step ]
+  %rm0 = phi i64 [ 0, %entry ], [ %rm0.next, %seed.step ]
+  %hkm = icmp slt i32 %hk, %head_ar
+  br i1 %hkm, label %seed.step, label %fix.outer
+
+seed.step:
+  %p_ht = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 6, i32 %hk
+  %ht = load i32, ptr %p_ht, align 4
+  %in64 = icmp ult i32 %ht, 64
+  %ht64 = zext i32 %ht to i64
+  %bit_h = shl i64 1, %ht64
+  %rm0_1 = or i64 %rm0, %bit_h
+  %rm0.next = select i1 %in64, i64 %rm0_1, i64 %rm0
+  %hk.next = add i32 %hk, 1
+  br label %seed.loop
+
+fix.outer:
+  %reach = phi i64 [ %rm0, %seed.loop ], [ %reach.after, %fix.check ]
+  %p_np = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
+  %np = load i32, ptr %p_np, align 4
+  br label %fix.p
+
+fix.p:
+  %p = phi i32 [ 0, %fix.outer ], [ %p.next, %fix.p.step ]
+  %rcur = phi i64 [ %reach, %fix.outer ], [ %rcur.next, %fix.p.step ]
+  %pm = icmp slt i32 %p, %np
+  br i1 %pm, label %fix.p.chk, label %fix.check
+
+fix.p.chk:
+  %pi = call ptr @ip_kb_pred_info(ptr %kb, i32 %p)
+  %p_isb = getelementptr inbounds %IpPredInfo, ptr %pi, i32 0, i32 3
+  %isb = load i32, ptr %p_isb, align 4
+  %is_b = icmp ne i32 %isb, 0
+  %fl = call i32 @ip_bkcons_flags(ptr %bkcons, i32 %p)
+  %emp = and i32 %fl, 1
+  %not_e = icmp eq i32 %emp, 0
+  %p_htp = getelementptr inbounds %IpPredInfo, ptr %pi, i32 0, i32 4
+  %htp = load i32, ptr %p_htp, align 4
+  %has_pt = icmp ne i32 %htp, 0
+  %u1 = and i1 %is_b, %not_e
+  %u2 = and i1 %u1, %has_pt
+  br i1 %u2, label %fix.scan.init, label %fix.p.keep
+
+fix.scan.init:
+  %p_ar = getelementptr inbounds %IpPredInfo, ptr %pi, i32 0, i32 1
+  %ar = load i32, ptr %p_ar, align 4
+  br label %fix.scan
+
+fix.scan:
+  %ak = phi i32 [ 0, %fix.scan.init ], [ %ak.next, %fix.scan.step ]
+  %pmask = phi i64 [ 0, %fix.scan.init ], [ %pmask.next, %fix.scan.step ]
+  %any_r = phi i1 [ false, %fix.scan.init ], [ %any_r.next, %fix.scan.step ]
+  %akm = icmp slt i32 %ak, %ar
+  br i1 %akm, label %fix.scan.step, label %fix.scan.done
+
+fix.scan.step:
+  %p_at = getelementptr inbounds %IpPredInfo, ptr %pi, i32 0, i32 6, i32 %ak
+  %at = load i32, ptr %p_at, align 4
+  %at_ok = icmp ult i32 %at, 64
+  %at64 = zext i32 %at to i64
+  %abit = shl i64 1, %at64
+  %pm1 = or i64 %pmask, %abit
+  %pmask.next = select i1 %at_ok, i64 %pm1, i64 %pmask
+  %hit_i = and i64 %rcur, %abit
+  %hit_b = icmp ne i64 %hit_i, 0
+  %at_r = select i1 %at_ok, i1 %hit_b, i1 true
+  %any_r.next = or i1 %any_r, %at_r
+  %ak.next = add i32 %ak, 1
+  br label %fix.scan
+
+fix.scan.done:
+  %rcur_or = or i64 %rcur, %pmask
+  %rcur_new = select i1 %any_r, i64 %rcur_or, i64 %rcur
+  br label %fix.p.step
+
+fix.p.keep:
+  br label %fix.p.step
+
+fix.p.step:
+  %rcur.next = phi i64 [ %rcur_new, %fix.scan.done ], [ %rcur, %fix.p.keep ]
+  %p.next = add i32 %p, 1
+  br label %fix.p
+
+fix.check:
+  %reach.after = phi i64 [ %rcur, %fix.p ]
+  %changed = icmp ne i64 %reach.after, %reach
+  br i1 %changed, label %fix.outer, label %ret.reach
+
+ret.reach:
+  ret i64 %reach.after
+
+ret.all:
+  ret i64 -1
+}
+
 ; Initialize %IpGenState for a given target head predicate, max_vars, max_body, allow_rec.
 ; Returns IP_OK (0) or IP_ERR_OOM (1).
 define i32 @ip_gen_init(
@@ -359,6 +465,7 @@ build.pool:
   %p_hht = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 4
   %h_has_ty = load i32, ptr %p_hht, align 4
   %h_types = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 6, i32 0
+  %reach_ty = call i64 @compute_reachable_types(ptr %kb, ptr %bkcons, i32 %head_pid, i32 %head_ar)
   %cur_vars = alloca [8 x i32], align 4
   br label %p.loop
 
@@ -392,6 +499,25 @@ p.enum:
   %p_ht = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 4
   %p_has_ty = load i32, ptr %p_ht, align 4
   %p_types = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 6, i32 0
+  ; Skip body predicates whose argument types are unreachable from head_pred!
+  %chk_r1 = icmp ne i32 %h_has_ty, 0
+  %chk_r2 = icmp ne i32 %p_has_ty, 0
+  %chk_r3 = icmp sgt i32 %ar, 0
+  %chk_r12 = and i1 %chk_r1, %chk_r2
+  %chk_r = and i1 %chk_r12, %chk_r3
+  br i1 %chk_r, label %p.chk.reach, label %p.do.enum
+
+p.chk.reach:
+  %t0_r = load i32, ptr %p_types, align 4
+  %t0_in64 = icmp ult i32 %t0_r, 64
+  %t0_64 = zext i32 %t0_r to i64
+  %t0_bit = shl i64 1, %t0_64
+  %t0_hit = and i64 %reach_ty, %t0_bit
+  %t0_ok = icmp ne i64 %t0_hit, 0
+  %pred_reach = select i1 %t0_in64, i1 %t0_ok, i1 true
+  br i1 %pred_reach, label %p.do.enum, label %p.skip
+
+p.do.enum:
   %ncnt = call i32 @enum_pred_lits(
       ptr %kb, ptr %bkcons,
       i32 %head_pid, i32 %head_ar, i32 %h_has_ty, ptr %h_types,
@@ -404,7 +530,7 @@ p.skip:
   br label %p.step
 
 p.step:
-  %pcnt.next = phi i32 [ %ncnt, %p.enum ], [ %pcnt, %p.skip ]
+  %pcnt.next = phi i32 [ %ncnt, %p.do.enum ], [ %pcnt, %p.skip ]
   %pid.next = add i32 %pid, 1
   br label %p.loop
 

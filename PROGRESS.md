@@ -315,3 +315,16 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `synthesis-filter`: `TP:5/5 TN:5/5 FP:0 Size:14` (exact 3-clause Popper solution).
   - `synthesis-reverse`: improved from `Size:9` to exact optimal `Size:8` (`TP:4/4 TN:5/5 FP:0`).
   - `synthesis-droplast` (`Size:8`), `robots-recursion` (`Size:6`), `andersen` (`Size:11`), and `make all test` (14 `no_std` `.ll` modules, zero-import `wasm32` 71,631 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`) all PASS.
+
+### 2026-12-03 — Task 31: Type-Reachability Filtering & Arity-3+ Joiner Extension (5 More IGGP Games Solved)
+- **Type-Reachability Filtering (`src/gen/gen.ll`)**:
+  - Added `@compute_reachable_types` fixpoint in `ip_gen_init` to prune any `body_pred` whose argument types are unreachable from `head_pred` (eliminating 100+ dead constant predicates like `int_0..int_100` in `iggp-hextforthree-next-control` and `score_*` in `iggp-dont-touch-next-control` / `iggp-connect4team-next-control`).
+- **Joiner `nb <= 4` Support (`src/loop/loop.ll`)**:
+  - Extended `nl.try.joiner` (`-j`) from `nb <= 3` to `nb <= 4` so arity-3+ head predicates (e.g., `goal(V0, V1, V2)`) can join 4-literal clauses into 8-literal rules (`iggp-buttons-goal`).
+- **Verified Newly Solved IGGP Benchmarks (100% Precision & 100% Recall)**:
+  - `iggp-dont-touch-next-control`: `TP:356/356 TN:356/356 FP:0 Size:8`
+  - `iggp-connect4team-next-control`: `TP:500/500 TN:1500/1500 FP:0 Size:16`
+  - `iggp-hextforthree-next-control`: `TP:500/500 TN:1000/1000 FP:0 Size:12`
+  - `iggp-horseshoe-next-cell` (`-j`): `TP:660/660 TN:1620/1620 FP:0`
+  - `iggp-buttons-goal` (`-j`): `TP:22/22 TN:22/22 FP:0 Size:13` (exact 8-literal joined `int_100` rule!)
+  - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,349 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
