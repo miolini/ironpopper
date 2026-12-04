@@ -24,9 +24,10 @@
 
 %IpNogood = type {
   i64,              ; 0: pred_mask (bit (pred_id & 63) for each body lit)
-  i32,              ; 1: head_arity
-  i32,              ; 2: num_body
-  [12 x %IpLiteral] ; 3: body[12]
+  i64,              ; 1: hv_sig (64-bit head-variable-preserving literal signature)
+  i32,              ; 2: head_arity
+  i32,              ; 3: num_body (<= 4)
+  [4 x %IpLiteral]  ; 4: body[4]
 }
 
 %IpPruneStore = type {
@@ -158,6 +159,86 @@ ret.false:
   ret i1 false
 }
 
+; Compute 64-bit head-variable-preserving literal signature of a clause's body.
+; Sound under head-preserving theta-subsumption: only hashes (pred_id, pos, var)
+; for arguments that are head variables (var < head_arity), which theta must fix.
+define internal i64 @clause_hv_sig(ptr %clause) {
+entry:
+  %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1
+  %har = load i32, ptr %p_har, align 4
+  %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
+  %nb = load i32, ptr %p_nb, align 4
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %sig = phi i64 [ 0, %entry ], [ %sig2, %step ]
+  %more = icmp slt i32 %i, %nb
+  br i1 %more, label %body, label %done
+
+body:
+  %lit = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %i
+  %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_ar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %pid = load i32, ptr %p_pid, align 4
+  %ar = load i32, ptr %p_ar, align 4
+  %has0 = icmp sge i32 %ar, 1
+  br i1 %has0, label %chk0, label %step.no0
+
+chk0:
+  %p_v0 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %v0 = load i32, ptr %p_v0, align 4
+  %is_h0 = icmp slt i32 %v0, %har
+  br i1 %is_h0, label %set0, label %chk1.entry
+
+set0:
+  %t0a = mul i32 %pid, 13
+  %t0b = mul i32 %v0, 7
+  %t0c = add i32 %t0a, %t0b
+  %t0d = add i32 %t0c, 1
+  %b0 = and i32 %t0d, 63
+  %sh0 = zext i32 %b0 to i64
+  %bit0 = shl i64 1, %sh0
+  %sig0 = or i64 %sig, %bit0
+  br label %chk1.entry
+
+chk1.entry:
+  %sig1 = phi i64 [ %sig, %chk0 ], [ %sig0, %set0 ]
+  %has1 = icmp sge i32 %ar, 2
+  br i1 %has1, label %chk1, label %step.no1
+
+chk1:
+  %p_v1 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %v1 = load i32, ptr %p_v1, align 4
+  %is_h1 = icmp slt i32 %v1, %har
+  br i1 %is_h1, label %set1, label %step.no1
+
+set1:
+  %t1a = mul i32 %pid, 19
+  %t1b = mul i32 %v1, 11
+  %t1c = add i32 %t1a, %t1b
+  %t1d = add i32 %t1c, 3
+  %b1 = and i32 %t1d, 63
+  %sh1 = zext i32 %b1 to i64
+  %bit1 = shl i64 1, %sh1
+  %sig1b = or i64 %sig1, %bit1
+  br label %step
+
+step.no0:
+  br label %step
+
+step.no1:
+  br label %step
+
+step:
+  %sig2 = phi i64 [ %sig, %step.no0 ], [ %sig1, %step.no1 ], [ %sig1b, %set1 ]
+  %i.next = add i32 %i, 1
+  br label %loop
+
+done:
+  ret i64 %sig
+}
+
 ; Public: Check if head-preserving theta-subsumption holds: %pat_body <=_theta %cand_clause.
 define i1 @ip_prune_subsumes(ptr %pat_body, i32 %pat_nb, i32 %head_arity, ptr %cand_clause) {
 entry:
@@ -272,6 +353,7 @@ insert:
   %cur_arr = phi ptr [ %arr, %chk.grow ], [ %new_arr, %copy.old ]
   %ng = getelementptr inbounds %IpNogood, ptr %cur_arr, i32 %cnt
   %pmask = call i64 @ip_clause_pred_mask(ptr %clause)
+  %hvsig = call i64 @clause_hv_sig(ptr %clause)
   %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1
   %har = load i32, ptr %p_har, align 4
   %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
@@ -280,17 +362,19 @@ insert:
   %n0 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 0
   %n1 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 1
   %n2 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 2
-  %n3 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3, i32 0
+  %n3 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3
+  %n4 = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 4, i32 0
   store i64 %pmask, ptr %n0, align 8
-  store i32 %har, ptr %n1, align 4
-  store i32 %nb, ptr %n2, align 4
+  store i64 %hvsig, ptr %n1, align 8
+  store i32 %har, ptr %n2, align 4
+  store i32 %nb, ptr %n3, align 4
 
   %src_body = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 0
   %lit_sz_ptr = getelementptr %IpLiteral, ptr null, i32 1
   %lit_sz = ptrtoint ptr %lit_sz_ptr to i64
   %nb64 = zext i32 %nb to i64
   %bbytes = mul i64 %lit_sz, %nb64
-  call void @llvm.memcpy.p0.p0.i64(ptr %n3, ptr %src_body, i64 %bbytes, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %n4, ptr %src_body, i64 %bbytes, i1 false)
 
   %cnt.next = add i32 %cnt, 1
   store i32 %cnt.next, ptr %f_cnt, align 4
@@ -304,22 +388,28 @@ err.oom:
 define i1 @ip_prune_is_pruned(ptr %store, ptr %cand_clause, i64 %cand_mask) {
 entry:
   %f_cnt = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 2
-  %f_arr = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 1
   %cnt = load i32, ptr %f_cnt, align 4
+  %is_empty = icmp sle i32 %cnt, 0
+  br i1 %is_empty, label %ret.false, label %setup
+
+setup:
+  %f_arr = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 1
   %arr = load ptr, ptr %f_arr, align 8
   %p_cnb = getelementptr inbounds %IpClause, ptr %cand_clause, i32 0, i32 1
   %cnb = load i32, ptr %p_cnb, align 4
   %not_cmask = xor i64 %cand_mask, -1
+  %cand_hv = call i64 @clause_hv_sig(ptr %cand_clause)
+  %not_chv = xor i64 %cand_hv, -1
   br label %loop
 
 loop:
-  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %i = phi i32 [ 0, %setup ], [ %i.next, %step ]
   %more = icmp slt i32 %i, %cnt
   br i1 %more, label %body, label %ret.false
 
 body:
   %ng = getelementptr inbounds %IpNogood, ptr %arr, i32 %i
-  %p_nb = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 2
+  %p_nb = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3
   %nb = load i32, ptr %p_nb, align 4
   %size_ok = icmp sle i32 %nb, %cnb
   br i1 %size_ok, label %chk.mask, label %step
@@ -329,12 +419,19 @@ chk.mask:
   %pm = load i64, ptr %p_pm, align 8
   %diff = and i64 %pm, %not_cmask
   %mask_ok = icmp eq i64 %diff, 0
-  br i1 %mask_ok, label %chk.sub, label %step
+  br i1 %mask_ok, label %chk.hv, label %step
+
+chk.hv:
+  %p_hv = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 1
+  %hv = load i64, ptr %p_hv, align 8
+  %hdiff = and i64 %hv, %not_chv
+  %hv_ok = icmp eq i64 %hdiff, 0
+  br i1 %hv_ok, label %chk.sub, label %step
 
 chk.sub:
-  %p_har = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 1
+  %p_har = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 2
   %har = load i32, ptr %p_har, align 4
-  %pat_body = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 3, i32 0
+  %pat_body = getelementptr inbounds %IpNogood, ptr %ng, i32 0, i32 4, i32 0
   %sub = call i1 @ip_prune_subsumes(ptr %pat_body, i32 %nb, i32 %har, ptr %cand_clause)
   br i1 %sub, label %ret.true, label %step
 

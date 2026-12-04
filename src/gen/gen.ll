@@ -288,10 +288,68 @@ define i32 @ip_gen_init(
 entry:
   %p_arena = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 0
   %arena = load ptr, ptr %p_arena, align 8
-  ; Allocate literal pool of up to 16384 literals (supports 120+ pred IGGP problems)
+  %p_np = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
+  %np = load i32, ptr %p_np, align 4
+
+  ; Compute exact upper bound on literal pool size: sum(max_vars^arity) over active preds, clamped to [64, 16384]
+  br label %cap.loop
+
+cap.loop:
+  %cp = phi i32 [ 0, %entry ], [ %cp.next, %cap.step ]
+  %cacc = phi i32 [ 0, %entry ], [ %cacc.next, %cap.step ]
+  %cmore = icmp slt i32 %cp, %np
+  br i1 %cmore, label %cap.body, label %cap.done
+
+cap.body:
+  %cpinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %cp)
+  %cp_isb = getelementptr inbounds %IpPredInfo, ptr %cpinfo, i32 0, i32 3
+  %cisb = load i32, ptr %cp_isb, align 4
+  %c_body = icmp ne i32 %cisb, 0
+  %c_head = icmp eq i32 %cp, %head_pid
+  %c_rec = icmp ne i32 %allow_rec, 0
+  %c_hr = and i1 %c_head, %c_rec
+  %c_use = or i1 %c_body, %c_hr
+  br i1 %c_use, label %cap.pow.init, label %cap.skip
+
+cap.pow.init:
+  %cp_ar = getelementptr inbounds %IpPredInfo, ptr %cpinfo, i32 0, i32 1
+  %car = load i32, ptr %cp_ar, align 4
+  br label %cap.pow
+
+cap.pow:
+  %ck = phi i32 [ 0, %cap.pow.init ], [ %ck.next, %cap.pow.step ]
+  %cpow = phi i32 [ 1, %cap.pow.init ], [ %cpow.next, %cap.pow.step ]
+  %ckm = icmp slt i32 %ck, %car
+  br i1 %ckm, label %cap.pow.step, label %cap.add
+
+cap.pow.step:
+  %cpow.mul = mul i32 %cpow, %max_vars
+  %cpow.cap = icmp sgt i32 %cpow.mul, 16384
+  %cpow.next = select i1 %cpow.cap, i32 16384, i32 %cpow.mul
+  %ck.next = add i32 %ck, 1
+  br label %cap.pow
+
+cap.add:
+  %cacc.sum = add i32 %cacc, %cpow
+  %cacc.ov = icmp sgt i32 %cacc.sum, 16384
+  %cacc.cl = select i1 %cacc.ov, i32 16384, i32 %cacc.sum
+  br label %cap.step
+
+cap.skip:
+  br label %cap.step
+
+cap.step:
+  %cacc.next = phi i32 [ %cacc.cl, %cap.add ], [ %cacc, %cap.skip ]
+  %cp.next = add i32 %cp, 1
+  br label %cap.loop
+
+cap.done:
+  %clt64 = icmp slt i32 %cacc, 64
+  %pool_cap = select i1 %clt64, i32 64, i32 %cacc
   %lit_sz_ptr = getelementptr %IpLiteral, ptr null, i32 1
   %lit_sz = ptrtoint ptr %lit_sz_ptr to i64
-  %pool_bytes = mul i64 %lit_sz, 16384
+  %pool_cap64 = zext i32 %pool_cap to i64
+  %pool_bytes = mul i64 %lit_sz, %pool_cap64
   %pool = call ptr @ip_arena_alloc(ptr %arena, i64 %pool_bytes, i64 8)
   %is_null = icmp eq ptr %pool, null
   br i1 %is_null, label %err.oom, label %build.pool
@@ -301,9 +359,6 @@ build.pool:
   %p_hht = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 4
   %h_has_ty = load i32, ptr %p_hht, align 4
   %h_types = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 6, i32 0
-
-  %p_np = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 5
-  %np = load i32, ptr %p_np, align 4
   %cur_vars = alloca [8 x i32], align 4
   br label %p.loop
 
@@ -342,7 +397,7 @@ p.enum:
       i32 %head_pid, i32 %head_ar, i32 %h_has_ty, ptr %h_types,
       i32 %pid, i32 %ar, i32 %p_has_ty, ptr %p_types, i32 %flags,
       i32 %max_vars, i32 0, ptr %cur_vars,
-      ptr %pool, i32 %pcnt, i32 16384)
+      ptr %pool, i32 %pcnt, i32 %pool_cap)
   br label %p.step
 
 p.skip:
@@ -946,13 +1001,15 @@ place.lit:
   %pm_bit = shl i64 1, %pm_sh
   %pm_new = or i64 %pm_cur, %pm_bit
 
-  ; 3. Incremental LFF Nogood pruning!
-  %pruned = call i1 @ip_prune_is_pruned(ptr %prune, ptr %cur_clause, i64 %pm_new)
-  br i1 %pruned, label %dfs.loop, label %chk.complete
-
-chk.complete:
+  ; 3. At leaves (95%+ of DFS nodes), run cheap 2-instruction head-var/connectedness
+  ;    and direction checks BEFORE the heavier nogood scan. At internal nodes, prune
+  ;    whole subtrees early with incremental LFF nogood checking.
   %is_leaf = icmp eq i32 %d1, %tlen
-  br i1 %is_leaf, label %leaf.check, label %push.depth
+  br i1 %is_leaf, label %leaf.check, label %int.prune
+
+int.prune:
+  %pruned_int = call i1 @ip_prune_is_pruned(ptr %prune, ptr %cur_clause, i64 %pm_new)
+  br i1 %pruned_int, label %dfs.loop, label %push.depth
 
 push.depth:
   %p_mv_n = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 11, i32 %d1
@@ -972,7 +1029,11 @@ leaf.check:
 
 leaf.dir.check:
   %dir_ok = call i1 @clause_respects_directions(ptr %kb, ptr %cur_clause)
-  br i1 %dir_ok, label %leaf.red.check, label %dfs.loop
+  br i1 %dir_ok, label %leaf.prune.check, label %dfs.loop
+
+leaf.prune.check:
+  %pruned_leaf = call i1 @ip_prune_is_pruned(ptr %prune, ptr %cur_clause, i64 %pm_new)
+  br i1 %pruned_leaf, label %dfs.loop, label %leaf.red.check
 
 leaf.red.check:
   %is_red = call i1 @ip_prune_has_redundant_literal(ptr %cur_clause)

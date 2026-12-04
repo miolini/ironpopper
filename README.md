@@ -130,16 +130,16 @@ Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact u
 
 | Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
 | :--- | :--- | :--- | :--- | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 2,380 ms / 172.0 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.95 MB | TP:5/5 FP:0 Sz:7 / 80 ms / 48.5 MB | **>230x CPU / 96.5x RAM** |
-| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 740 ms / 148.9 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.9 MB / 0.95 MB | TP:3/3 FP:0 Sz:6 / 80 ms / 51.4 MB | **>70x CPU / 79.4x RAM** |
-| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 680 ms / 156.9 MB | TP:8/8 FP:0 Sz:9 / 130 ms / 2.0 MB / 1.20 MB | TP:8/8 FP:0 Sz:9 / 270 ms / 53.0 MB | **5.2x CPU / 77.2x RAM** |
-| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,970 ms / 262.5 MB | TP:1000/1000 FP:0 Sz:6 / 6,260 ms / 8.3 MB / 5.04 MB | TP:1000/1000 FP:0 Sz:6 / 10,190 ms / 63.2 MB | **31.8x RAM** |
-| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,320 ms / 203.2 MB | TP:4/4 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.95 MB | TP:4/4 FP:0 Sz:7 / 90 ms / 53.8 MB | **>130x CPU / 110.2x RAM** |
-| `synthesis-contains` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:20/20 FP:0 Sz:11 / 200 ms / 2.2 MB / 1.16 MB | TP:20/20 FP:0 Sz:11 / 340 ms / 53.9 MB | **>225x CPU** |
-| `synthesis-finddupl` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:10/10 FP:0 Sz:7 / 610 ms / 2.1 MB / 1.02 MB | TP:10/10 FP:0 Sz:7 / 840 ms / 52.8 MB | **>73x CPU** |
-| `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 900 ms / 158.1 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.96 MB | TP:6/6 FP:0 Sz:7 / 100 ms / 53.3 MB | **>90x CPU / 82.9x RAM** |
-| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,020 ms / 152.2 MB | TP:1/1 FP:0 Sz:6 / 14,330 ms / 2.1 MB / 1.20 MB | TP:1/1 FP:0 Sz:6 / 20,280 ms / 51.2 MB | **73.2x RAM** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 1,940 ms / 3.3 MB / 2.23 MB | TP:460/530 FP:258 Sz:8 / 2,930 ms / 54.5 MB | **>23x CPU** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.11 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
+| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 850 ms / 127.7 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.8 MB / 0.18 MB | TP:3/3 FP:0 Sz:6 / 100 ms / 49.1 MB | **>80x CPU / 70.4x RAM** |
+| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 860 ms / 127.7 MB | TP:8/8 FP:0 Sz:9 / 20 ms / 1.9 MB / 0.28 MB | TP:8/8 FP:0 Sz:9 / 160 ms / 52.6 MB | **43.0x CPU / 67.5x RAM** |
+| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 2,310 ms / 199.1 MB | TP:1000/1000 FP:0 Sz:6 / 490 ms / 7.7 MB / 3.84 MB | TP:1000/1000 FP:0 Sz:6 / 840 ms / 62.5 MB | **4.7x CPU / 25.8x RAM** |
+| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,430 ms / 200.2 MB | TP:4/4 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.16 MB | TP:4/4 FP:0 Sz:7 / 90 ms / 53.8 MB | **>140x CPU / 111.4x RAM** |
+| `synthesis-contains` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:20/20 FP:0 Sz:11 / 230 ms / 2.1 MB / 0.36 MB | TP:20/20 FP:0 Sz:11 / 390 ms / 52.7 MB | **>195x CPU** |
+| `synthesis-finddupl` (Joint Rec) | TP:10/10 FP:0 Sz:7 / 19,560 ms / 668.1 MB | TP:10/10 FP:0 Sz:7 / 620 ms / 2.0 MB / 0.29 MB | TP:10/10 FP:0 Sz:7 / 750 ms / 51.7 MB | **31.5x CPU / 328.9x RAM** |
+| `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 940 ms / 156.6 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.16 MB | TP:6/6 FP:0 Sz:7 / 110 ms / 53.6 MB | **>90x CPU / 84.2x RAM** |
+| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,280 ms / 151.1 MB | TP:1/1 FP:0 Sz:6 / 440 ms / 1.9 MB / 0.27 MB | TP:1/1 FP:0 Sz:6 / 690 ms / 52.3 MB | **2.9x CPU / 79.2x RAM** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 2.7 MB / 1.11 MB | TP:460/530 FP:258 Sz:8 / 3,060 ms / 53.5 MB | **>21x CPU** |
 
 ## Usage
 

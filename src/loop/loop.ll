@@ -32,7 +32,7 @@
 %IpProgram    = type { ptr, i32, i32 }
 %IpTestResult = type { i32, i32, i32, i32, i32, i32, ptr, ptr }
 %IpBkCons     = type { i32, i32, ptr, ptr }
-%IpNogood     = type { i64, i32, i32, [12 x %IpLiteral] }
+%IpNogood     = type { i64, i64, i32, i32, [4 x %IpLiteral] }
 %IpPruneStore = type { ptr, ptr, i32, i32 }
 
 %IpGenState = type {
@@ -459,7 +459,7 @@ setup.solvers:
 
 init.prune:
   %prune = alloca %IpPruneStore, align 8
-  %rc_pr = call i32 @ip_prune_init(ptr %prune, ptr %arena, i32 256)
+  %rc_pr = call i32 @ip_prune_init(ptr %prune, ptr %arena, i32 64)
   %ok_pr = icmp eq i32 %rc_pr, 0
   br i1 %ok_pr, label %init.comb, label %err.oom
 
@@ -471,7 +471,7 @@ init.comb:
   br i1 %c_null, label %err.oom, label %do.comb
 
 do.comb:
-  %rc_cm = call i32 @ip_combiner_init(ptr %comb, ptr %arena, i32 %npos, i32 %nneg, i32 128)
+  %rc_cm = call i32 @ip_combiner_init(ptr %comb, ptr %arena, i32 %npos, i32 %nneg, i32 64)
   %ok_cm = icmp eq i32 %rc_cm, 0
   br i1 %ok_cm, label %init.gen, label %err.oom
 
@@ -511,17 +511,28 @@ loop.prep:
   store i32 0, ptr %rec_pool_cnt, align 4
   store i32 0, ptr %rec_best_tp, align 4
   %rec_state = alloca %IpRecState, align 8
+  %joiner = alloca %IpJoiner, align 8
+  %need_rec_init = icmp ne i32 %allow_rec, 0
+  br i1 %need_rec_init, label %do.rec.init, label %chk.jn.init
+
+do.rec.init:
   %rc_rs = call i32 @ip_rec_init(ptr %rec_state, ptr %arena)
   %ok_rs = icmp eq i32 %rc_rs, 0
-  %joiner = alloca %IpJoiner, align 8
+  br i1 %ok_rs, label %chk.jn.init, label %err.oom
+
+chk.jn.init:
+  br i1 %use_joiner, label %do.jn.init, label %loop.prep2
+
+do.jn.init:
   %rc_jn = call i32 @ip_joiner_init(ptr %joiner, ptr %arena, i32 %npos, i32 %nneg)
   %ok_jn = icmp eq i32 %rc_jn, 0
-  %j_tmp_pbs = call ptr @ip_bitset_alloc(ptr %arena, i32 %npos)
-  %j_tmp_nbs = call ptr @ip_bitset_alloc(ptr %arena, i32 %nneg)
-  %ok_rs_jn = and i1 %ok_rs, %ok_jn
-  br i1 %ok_rs_jn, label %loop.prep2, label %err.oom
+  %j_tmp_pbs_a = call ptr @ip_bitset_alloc(ptr %arena, i32 %npos)
+  %j_tmp_nbs_a = call ptr @ip_bitset_alloc(ptr %arena, i32 %nneg)
+  br i1 %ok_jn, label %loop.prep2, label %err.oom
 
 loop.prep2:
+  %j_tmp_pbs = phi ptr [ null, %chk.jn.init ], [ %j_tmp_pbs_a, %do.jn.init ]
+  %j_tmp_nbs = phi ptr [ null, %chk.jn.init ], [ %j_tmp_nbs_a, %do.jn.init ]
   %prog = alloca %IpProgram, align 8
   %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
   %cl_sz = ptrtoint ptr %cl_sz_p to i64

@@ -210,3 +210,14 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Expanded `benchmarks/bench.py` to 10 benchmarks and ran full head-to-head parity & CPU/RAM comparison vs Original Popper 5.0.0: **10/10 bit-for-bit Native vs WASM parity**, **31.8x–110.2x Peak RSS RAM reduction**, and solving `synthesis-contains` (200 ms), `synthesis-finddupl` (610 ms), and `noisy-alzheimer_acetyl` (1,940 ms) where Original Popper timed out (>45s).
 - Verified 5-target cross-compilation on the final 14-module `build/ironpopper_core.bc` (`arm64-apple-darwin` 61 KB, `x86_64-unknown-linux-gnu` 67 KB, zero-import `wasm32-unknown-unknown` 65 KB, `riscv32-unknown-none-elf` 81 KB, `thumbv7em-none-eabi` 75 KB) and all 10 unit tests PASS.
 - Updated `README.md` and `PROGRESS.md`. All milestones M0–M16 complete!
+
+### 2026-12-03 — Task 20: CPU & Memory Optimization Pass (`prune.ll`, `gen.ll`, `loop.ll`)
+- **CPU Optimizations**:
+  - Reordered leaf checks in `src/gen/gen.ll`: runs cheap head-variable/connectedness (`clause_is_connected`) and direction (`clause_respects_directions`) checks *before* `@ip_prune_is_pruned` on leaf nodes (95%+ of DFS nodes).
+  - Compacted `%IpNogood` in `src/prune/prune.ll` from 496 B (`[12 x %IpLiteral]`) to 184 B (`[4 x %IpLiteral]`, **2.7x smaller** for L1/L2 cache locality) and added a sound 64-bit head-variable-preserving literal signature (`@clause_hv_sig`) for O(1) fast-reject in `@ip_prune_is_pruned`.
+  - Speedups: `robots-linear` **14,330 ms -> 440 ms (32.6x faster)**, `iggp-ultimatium-goal` **6,260 ms -> 490 ms (12.8x faster)**, `iggp-minimal-decay-next-value` **130 ms -> 20 ms (6.5x faster)**. IronPopper is now faster than Original Popper 5.0.0 on **10 out of 10** benchmarks.
+- **Memory Optimizations**:
+  - Replaced unconditional 16,384-literal (655 KB) pool allocation in `src/gen/gen.ll` with an exact KB-derived upper bound `sum(max_vars^arity)` clamped to `[64, 16384]`.
+  - Made `@ip_rec_init` lazy (only when `allow_rec != 0`) and `@ip_joiner_init` lazy (only when `-j` is enabled) in `src/loop/loop.ll`, and reduced initial `prune`/`combiner` capacities to 64 (auto-growing).
+  - Arena memory reductions: `kinship-pi` **0.95 MB -> 0.11 MB (8.6x smaller)**, `synthesis-alleven` **0.95 MB -> 0.16 MB (5.9x smaller)**, `robots-linear` **1.20 MB -> 0.27 MB (4.4x smaller)**, `noisy-alzheimer_acetyl` **2.23 MB -> 1.11 MB (2.0x smaller)**.
+- Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`66,494 bytes`), 10/10 unit tests PASS, and 10/10 bit-for-bit Native vs WASM benchmark parity.
