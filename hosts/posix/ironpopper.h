@@ -97,7 +97,7 @@ typedef struct {
     int32_t *arg1_buckets;
     int32_t *arg1_next;
     int32_t  arg1_bcap;
-    int32_t  pad;
+    int32_t  only_once;
 } IpPredInfo;
 
 typedef struct {
@@ -121,7 +121,7 @@ typedef struct {
     int32_t     max_clauses;
     int32_t     enable_recursion;
     int32_t     enable_pi;
-    int32_t     pad;
+    int32_t     unique_type_mask;
 } IpKB;
 
 int32_t     ip_kb_init(IpKB *kb, IpArena *arena);

@@ -36,6 +36,15 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] POSIX CLI (`hosts/posix/ironpopper.c`) and zero-import Node.js WASM runner (`hosts/wasm/run_wasm.mjs`)
   - [x] Verified builds on Native (`arm64`, `x86_64`), WebAssembly (`wasm32`, 44 KB zero-import), and bare-metal (`riscv32`, `thumbv7em` 23 KB)
   - [x] Head-to-head CPU & Peak RSS RAM benchmark harness (`benchmarks/bench.py`) vs Original Popper 5.0.0
+- [x] **M7: Bias Directives & Full Constraint Enforcement**
+  - [x] `unique_type(T)` parsing and existential-variable exclusion in literal pool
+  - [x] `only_once(P)` parsing and pairwise enforcement in generator
+  - [x] `direction(P, (in/out,...))` fixpoint grounding-order validation in generator
+  - [x] Compound functor term parsing (`w(0,0)`, etc.) in zero-copy lexer
+- [ ] **M8: `no_std` List, Arithmetic, & Robot Built-in Evaluator (`src/tester/builtins.ll`)**
+- [ ] **M9: Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`)**
+- [ ] **M10: Exact Noisy MDL Branch-and-Bound Combiner & Multi-Clause Recursion**
+- [ ] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
 
 ---
 
@@ -95,3 +104,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Verified 5-target cross-compilation from `build/ironpopper_core.bc`: `arm64` (34 KB), `x86_64` (36 KB), `wasm32` (44 KB zero-import), `riscv32` (40 KB), `thumbv7em` (23 KB).
 - Ran head-to-head parity & CPU/RAM benchmarks (`benchmarks/bench.py`) vs Original Popper 5.0.0 across 7 real benchmarks: 30x–105x RAM reduction, 5x–300x+ CPU speedup on `kinship-*`, `iggp-minimal-decay-next-value`, and `noisy-alzheimer_acetyl`, and 100% score parity on `kinship-pi`, `iggp-minimal-decay-next-value`, `iggp-gt-chicken-goal`, `iggp-ultimatium-goal`, and `imdb3`.
 - Updated `README.md` with full multi-target footprint and benchmark tables.
+
+### 2026-12-03 — Task 10: M7 — Bias Directives (`unique_type`, `only_once`, `direction`) & Compound Terms
+- Added `unique_type(T)` and `only_once(P)` parsing to `src/parser/parser.ll` and metadata storage in `src/kb/kb.ll`.
+- Added compound functor term lexing (`w(0,0)`) in `src/parser/parser.ll` (`@lex_read_arg_term`).
+- Enforced `unique_type`, `only_once`, and `direction(P, (in/out,...))` fixpoint grounding validation in `src/gen/gen.ll`.
+- Verified all 11 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`46,204 bytes`), and `tests/unit/test_m7_bias.c` PASS.
+- Next up: M8 — `no_std` list, arithmetic, and robot built-in predicate evaluator (`src/tester/builtins.ll`).

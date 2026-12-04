@@ -51,6 +51,8 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.max_rules        = private unnamed_addr constant [9 x i8]  c"max_rules"
 @.str.enable_recursion = private unnamed_addr constant [16 x i8] c"enable_recursion"
 @.str.enable_pi        = private unnamed_addr constant [9 x i8]  c"enable_pi"
+@.str.unique_type      = private unnamed_addr constant [11 x i8] c"unique_type"
+@.str.only_once        = private unnamed_addr constant [9 x i8]  c"only_once"
 @.str.in               = private unnamed_addr constant [2 x i8]  c"in"
 @.str.out              = private unnamed_addr constant [3 x i8]  c"out"
 @.str.pos              = private unnamed_addr constant [3 x i8]  c"pos"
@@ -441,6 +443,74 @@ done:
   ret i32 %acc
 }
 
+; Read a compound-capable term (atom, number, quoted atom, list, or functor(...))
+; into %out_slice. Used for predicate arguments like `w(0,0)`.
+define internal i1 @lex_read_arg_term(ptr %lex, ptr %out_slice) {
+entry:
+  %ok = call i1 @lex_read_term(ptr %lex, ptr %out_slice)
+  br i1 %ok, label %chk.lp, label %fail
+
+chk.lp:
+  %p_buf = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 0
+  %p_len = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 1
+  %p_pos = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 2
+  %buf = load ptr, ptr %p_buf, align 8
+  %len = load i64, ptr %p_len, align 8
+  %pos = load i64, ptr %p_pos, align 8
+  %in_b = icmp ult i64 %pos, %len
+  br i1 %in_b, label %peek.lp, label %ret.ok
+
+peek.lp:
+  %pc = getelementptr inbounds i8, ptr %buf, i64 %pos
+  %c = load i8, ptr %pc, align 1
+  %is_lp = icmp eq i8 %c, 40 ; '(' immediately following functor name
+  br i1 %is_lp, label %scan.paren.init, label %ret.ok
+
+scan.paren.init:
+  %p0 = add i64 %pos, 1
+  br label %scan.paren
+
+scan.paren:
+  %sp = phi i64 [ %p0, %scan.paren.init ], [ %sp.next, %scan.paren.step ]
+  %depth = phi i32 [ 1, %scan.paren.init ], [ %depth.next, %scan.paren.step ]
+  %eof = icmp uge i64 %sp, %len
+  br i1 %eof, label %fail, label %scan.chk
+
+scan.chk:
+  %psp = getelementptr inbounds i8, ptr %buf, i64 %sp
+  %csp = load i8, ptr %psp, align 1
+  %inc = icmp eq i8 %csp, 40
+  %dec = icmp eq i8 %csp, 41
+  %d1 = add i32 %depth, 1
+  %d2 = sub i32 %depth, 1
+  %dt = select i1 %inc, i32 %d1, i32 %depth
+  %depth.next = select i1 %dec, i32 %d2, i32 %dt
+  %sp.next = add i64 %sp, 1
+  %done_p = icmp eq i32 %depth.next, 0
+  br i1 %done_p, label %scan.done, label %scan.paren.step
+
+scan.paren.step:
+  br label %scan.paren
+
+scan.done:
+  store i64 %sp.next, ptr %p_pos, align 8
+  %os0 = getelementptr inbounds %IpSlice, ptr %out_slice, i32 0, i32 0
+  %os1 = getelementptr inbounds %IpSlice, ptr %out_slice, i32 0, i32 1
+  %sptr = load ptr, ptr %os0, align 8
+  %end_ptr = getelementptr inbounds i8, ptr %buf, i64 %sp.next
+  %s_int = ptrtoint ptr %sptr to i64
+  %e_int = ptrtoint ptr %end_ptr to i64
+  %new_len = sub i64 %e_int, %s_int
+  store i64 %new_len, ptr %os1, align 8
+  ret i1 true
+
+ret.ok:
+  ret i1 true
+
+fail:
+  ret i1 false
+}
+
 ; Parse a ground atom `pred(a1, a2, ...)` into %out_pid and %out_args[8], returning arity (>=0) or -1.
 define internal i32 @parse_ground_atom(ptr %kb, ptr %lex, ptr %out_pid, ptr %out_args) {
 entry:
@@ -473,7 +543,7 @@ read.arg:
   br i1 %too_many, label %fail, label %do.read.arg
 
 do.read.arg:
-  %ok_a = call i1 @lex_read_term(ptr %lex, ptr %arg_sl)
+  %ok_a = call i1 @lex_read_arg_term(ptr %lex, ptr %arg_sl)
   br i1 %ok_a, label %intern.arg, label %fail
 
 intern.arg:
@@ -758,12 +828,69 @@ set.rec:
 
 chk.pi:
   %is_pi = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.enable_pi, i64 9)
-  br i1 %is_pi, label %set.pi, label %skip.stmt
+  br i1 %is_pi, label %set.pi, label %chk.ut
 
 set.pi:
   %p_pi = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 19
   store i32 1, ptr %p_pi, align 4
   %pd = call i1 @lex_expect(ptr %lex, i8 46)
+  br label %stmt.loop
+
+chk.ut:
+  %is_ut = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.unique_type, i64 11)
+  br i1 %is_ut, label %parse.ut, label %chk.oo
+
+parse.ut:
+  %ut1 = call i1 @lex_expect(ptr %lex, i8 40)
+  %ut2 = call i1 @lex_read_term(ptr %lex, ptr %s1)
+  %ut3 = call i1 @lex_expect(ptr %lex, i8 41)
+  %ut4 = call i1 @lex_expect(ptr %lex, i8 46)
+  br i1 %ut2, label %store.ut, label %skip.stmt
+
+store.ut:
+  %utp = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 0
+  %utl = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 1
+  %utptr = load ptr, ptr %utp, align 8
+  %utlen = load i64, ptr %utl, align 8
+  %p_tin2 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 3
+  %utid = call i32 @ip_interner_intern(ptr %p_tin2, ptr %utptr, i64 %utlen)
+  %ut_ok1 = icmp sge i32 %utid, 0
+  %ut_ok2 = icmp slt i32 %utid, 32
+  %ut_ok = and i1 %ut_ok1, %ut_ok2
+  br i1 %ut_ok, label %set.ut.bit, label %stmt.loop
+
+set.ut.bit:
+  %p_utm = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 20
+  %old_utm = load i32, ptr %p_utm, align 4
+  %ut_bit = shl i32 1, %utid
+  %new_utm = or i32 %old_utm, %ut_bit
+  store i32 %new_utm, ptr %p_utm, align 4
+  br label %stmt.loop
+
+chk.oo:
+  %is_oo = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.only_once, i64 9)
+  br i1 %is_oo, label %parse.oo, label %skip.stmt
+
+parse.oo:
+  %oo1 = call i1 @lex_expect(ptr %lex, i8 40)
+  %oo2 = call i1 @lex_read_term(ptr %lex, ptr %s1)
+  %oo3 = call i1 @lex_expect(ptr %lex, i8 41)
+  %oo4 = call i1 @lex_expect(ptr %lex, i8 46)
+  br i1 %oo2, label %store.oo, label %skip.stmt
+
+store.oo:
+  %oop = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 0
+  %ool = getelementptr inbounds %IpSlice, ptr %s1, i32 0, i32 1
+  %ooptr = load ptr, ptr %oop, align 8
+  %oolen = load i64, ptr %ool, align 8
+  %oopid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr %ooptr, i64 %oolen, i32 0)
+  %oo_ok = icmp sge i32 %oopid, 0
+  br i1 %oo_ok, label %set.oo, label %stmt.loop
+
+set.oo:
+  %oopi = call ptr @ip_kb_pred_info(ptr %kb, i32 %oopid)
+  %p_oo = getelementptr inbounds %IpPredInfo, ptr %oopi, i32 0, i32 20
+  store i32 1, ptr %p_oo, align 4
   br label %stmt.loop
 
 skip.stmt:

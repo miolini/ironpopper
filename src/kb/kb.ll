@@ -39,7 +39,7 @@
   ptr,        ; 17: arg1_buckets (i32*)
   ptr,        ; 18: arg1_next (i32*)
   i32,        ; 19: arg1_bcap (power of 2)
-  i32         ; 20: pad
+  i32         ; 20: only_once (0/1)
 }
 
 %IpKB = type {
@@ -63,7 +63,7 @@
   i32,         ; 17: max_clauses (default 100)
   i32,         ; 18: enable_recursion (0/1)
   i32,         ; 19: enable_pi (0/1)
-  i32          ; 20: pad
+  i32          ; 20: unique_type_mask (bit tid = 1 if unique_type(T))
 }
 
 declare ptr @ip_arena_alloc(ptr, i64, i64)
@@ -200,6 +200,8 @@ store.defaults:
   store i32 0, ptr %f18, align 4
   %f19 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 19
   store i32 0, ptr %f19, align 4
+  %f20 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 20
+  store i32 0, ptr %f20, align 4
   ret i32 0
 
 err.oom:

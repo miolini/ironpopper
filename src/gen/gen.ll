@@ -217,12 +217,32 @@ var.loop:
 
 var.chk.type:
   ; If v < head_ar and both head and pred have types, require exact type match
+  ; If v >= head_ar and pred has types, reject if pred arg type is in kb->unique_type_mask!
   %is_hv = icmp slt i32 %v, %head_ar
   %both_ty1 = icmp ne i32 %head_has_ty, 0
   %both_ty2 = icmp ne i32 %p_has_ty, 0
   %both_ty = and i1 %both_ty1, %both_ty2
   %do_ty_chk = and i1 %is_hv, %both_ty
-  br i1 %do_ty_chk, label %do.ty, label %var.recurse
+  br i1 %do_ty_chk, label %do.ty, label %chk.ut
+
+chk.ut:
+  %not_hv = xor i1 %is_hv, true
+  %do_ut_chk = and i1 %not_hv, %both_ty2
+  br i1 %do_ut_chk, label %do.ut, label %var.recurse
+
+do.ut:
+  %p_ut_pt = getelementptr inbounds i32, ptr %p_types, i32 %arg_idx
+  %ut_pt = load i32, ptr %p_ut_pt, align 4
+  %ut_in_range = icmp ult i32 %ut_pt, 32
+  br i1 %ut_in_range, label %do.ut.mask, label %var.recurse
+
+do.ut.mask:
+  %p_utm = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 20
+  %utm = load i32, ptr %p_utm, align 4
+  %ut_bit = shl i32 1, %ut_pt
+  %ut_hit = and i32 %utm, %ut_bit
+  %is_unique = icmp ne i32 %ut_hit, 0
+  br i1 %is_unique, label %var.skip, label %var.recurse
 
 do.ty:
   %p_ht = getelementptr inbounds i32, ptr %head_types, i32 %v
@@ -513,15 +533,164 @@ ret.false:
   ret i1 false
 }
 
+; Check if %clause respects direction(pred, (in/out,...)) annotations in %kb.
+; Returns true if head has no direction annotations, or if there exists a valid
+; grounding order starting from head `in` vars that grounds all body `in` args
+; and all head `out` vars.
+define internal i1 @clause_respects_directions(ptr %kb, ptr %clause) {
+entry:
+  %p_hpid = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 0
+  %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1
+  %hpid = load i32, ptr %p_hpid, align 4
+  %har = load i32, ptr %p_har, align 4
+  %hinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %hpid)
+  %p_hhd = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 5
+  %hhd = load i32, ptr %p_hhd, align 4
+  %has_hd = icmp ne i32 %hhd, 0
+  br i1 %has_hd, label %init.head, label %ret.true
+
+init.head:
+  br label %hd.loop
+
+hd.loop:
+  %k = phi i32 [ 0, %init.head ], [ %k.next, %hd.step ]
+  %bm = phi i32 [ 0, %init.head ], [ %bm.next, %hd.step ]
+  %outm = phi i32 [ 0, %init.head ], [ %outm.next, %hd.step ]
+  %kmore = icmp slt i32 %k, %har
+  br i1 %kmore, label %hd.body, label %fix.init
+
+hd.body:
+  %p_d = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 7, i32 %k
+  %dv = load i32, ptr %p_d, align 4
+  %bit = shl i32 1, %k
+  %is_in = icmp eq i32 %dv, 1
+  %is_out = icmp eq i32 %dv, 2
+  %bm1 = or i32 %bm, %bit
+  %outm1 = or i32 %outm, %bit
+  %bm.next = select i1 %is_in, i32 %bm1, i32 %bm
+  %outm.next = select i1 %is_out, i32 %outm1, i32 %outm
+  br label %hd.step
+
+hd.step:
+  %k.next = add i32 %k, 1
+  br label %hd.loop
+
+fix.init:
+  %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
+  %nb = load i32, ptr %p_nb, align 4
+  br label %fix.outer
+
+fix.outer:
+  %bound = phi i32 [ %bm, %fix.init ], [ %bound.after, %fix.check ]
+  %fired = phi i32 [ 0, %fix.init ], [ %fired.after, %fix.check ]
+  br label %fix.inner
+
+fix.inner:
+  %i = phi i32 [ 0, %fix.outer ], [ %i.next, %fix.inner.step ]
+  %b_cur = phi i32 [ %bound, %fix.outer ], [ %b_cur.next, %fix.inner.step ]
+  %f_cur = phi i32 [ %fired, %fix.outer ], [ %f_cur.next, %fix.inner.step ]
+  %imore = icmp slt i32 %i, %nb
+  br i1 %imore, label %chk.lit, label %fix.check
+
+chk.lit:
+  %lbit = shl i32 1, %i
+  %is_f = and i32 %f_cur, %lbit
+  %skip = icmp ne i32 %is_f, 0
+  br i1 %skip, label %inner.keep, label %lit.chk.dirs
+
+lit.chk.dirs:
+  %lit = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %i
+  %p_lpid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_lar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %lpid = load i32, ptr %p_lpid, align 4
+  %lar = load i32, ptr %p_lar, align 4
+  %linfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %lpid)
+  %p_lhd = getelementptr inbounds %IpPredInfo, ptr %linfo, i32 0, i32 5
+  %lhd = load i32, ptr %p_lhd, align 4
+  %has_ld = icmp ne i32 %lhd, 0
+  br label %la.loop
+
+la.loop:
+  %ak = phi i32 [ 0, %lit.chk.dirs ], [ %ak.next, %la.step ]
+  %ok_in = phi i1 [ true, %lit.chk.dirs ], [ %ok_in.next, %la.step ]
+  %all_vm = phi i32 [ 0, %lit.chk.dirs ], [ %all_vm.next, %la.step ]
+  %akm = icmp slt i32 %ak, %lar
+  br i1 %akm, label %la.body, label %la.done
+
+la.body:
+  %p_av = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %ak
+  %av = load i32, ptr %p_av, align 4
+  %avb = shl i32 1, %av
+  %all_vm.next = or i32 %all_vm, %avb
+  br i1 %has_ld, label %la.chk.dir, label %la.keep
+
+la.chk.dir:
+  %p_ad = getelementptr inbounds %IpPredInfo, ptr %linfo, i32 0, i32 7, i32 %ak
+  %ad = load i32, ptr %p_ad, align 4
+  %need_in = icmp eq i32 %ad, 1
+  %is_b_i = and i32 %b_cur, %avb
+  %is_b = icmp ne i32 %is_b_i, 0
+  %ok_a = select i1 %need_in, i1 %is_b, i1 true
+  %ok_in1 = and i1 %ok_in, %ok_a
+  br label %la.step
+
+la.keep:
+  br label %la.step
+
+la.step:
+  %ok_in.next = phi i1 [ %ok_in1, %la.chk.dir ], [ %ok_in, %la.keep ]
+  %ak.next = add i32 %ak, 1
+  br label %la.loop
+
+la.done:
+  br i1 %ok_in, label %inner.fire, label %inner.keep
+
+inner.fire:
+  %b_new = or i32 %b_cur, %all_vm
+  %f_new = or i32 %f_cur, %lbit
+  br label %fix.inner.step
+
+inner.keep:
+  br label %fix.inner.step
+
+fix.inner.step:
+  %b_cur.next = phi i32 [ %b_new, %inner.fire ], [ %b_cur, %inner.keep ]
+  %f_cur.next = phi i32 [ %f_new, %inner.fire ], [ %f_cur, %inner.keep ]
+  %i.next = add i32 %i, 1
+  br label %fix.inner
+
+fix.check:
+  %bound.after = phi i32 [ %b_cur, %fix.inner ]
+  %fired.after = phi i32 [ %f_cur, %fix.inner ]
+  %changed = icmp ne i32 %fired.after, %fired
+  br i1 %changed, label %fix.outer, label %fix.done
+
+fix.done:
+  %all_sh = shl i32 1, %nb
+  %all_m = sub i32 %all_sh, 1
+  %all_fired = icmp eq i32 %fired.after, %all_m
+  %out_inter = and i32 %bound.after, %outm
+  %all_out = icmp eq i32 %out_inter, %outm
+  %res = and i1 %all_fired, %all_out
+  ret i1 %res
+
+ret.true:
+  ret i1 true
+}
+
 ; Check pairwise BK constraints between candidate %lit and existing body[0..depth-1].
 ; Returns true if valid (no violation).
-define internal i1 @check_pairwise_bk(ptr %bkcons, ptr %clause, i32 %depth, ptr %lit) {
+define internal i1 @check_pairwise_bk(ptr %kb, ptr %bkcons, ptr %clause, i32 %depth, ptr %lit) {
 entry:
   %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
   %p_ar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
   %pid = load i32, ptr %p_pid, align 4
   %ar = load i32, ptr %p_ar, align 4
   %flags = call i32 @ip_bkcons_flags(ptr %bkcons, i32 %pid)
+  %linfo_oo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_oo = getelementptr inbounds %IpPredInfo, ptr %linfo_oo, i32 0, i32 20
+  %oo_val = load i32, ptr %p_oo, align 4
+  %is_oo = icmp ne i32 %oo_val, 0
   br label %loop
 
 loop:
@@ -536,6 +705,12 @@ body:
   %ppid = load i32, ptr %p_ppid, align 4
   %par = load i32, ptr %p_par, align 4
 
+  ; only_once(P) check
+  %same_p_oo = icmp eq i32 %pid, %ppid
+  %bad_oo = and i1 %is_oo, %same_p_oo
+  br i1 %bad_oo, label %ret.false, label %chk.u.pair
+
+chk.u.pair:
   ; Unary disjoint check
   %both_u1 = icmp eq i32 %ar, 1
   %both_u2 = icmp eq i32 %par, 1
@@ -725,8 +900,8 @@ arg.chk.step:
   br label %arg.chk.loop
 
 arg.chk.ok:
-  ; 2. Pairwise BK constraints check
-  %bk_ok = call i1 @check_pairwise_bk(ptr %bkcons, ptr %cur_clause, i32 %d, ptr %lit)
+  ; 2. Pairwise BK constraints & only_once check
+  %bk_ok = call i1 @check_pairwise_bk(ptr %kb, ptr %bkcons, ptr %cur_clause, i32 %d, ptr %lit)
   br i1 %bk_ok, label %place.lit, label %dfs.loop
 
 place.lit:
@@ -767,7 +942,11 @@ push.depth:
 
 leaf.check:
   %conn = call i1 @clause_is_connected(ptr %cur_clause, i32 %har, i32 %uv_run)
-  br i1 %conn, label %emit.clause, label %dfs.loop
+  br i1 %conn, label %leaf.dir.check, label %dfs.loop
+
+leaf.dir.check:
+  %dir_ok = call i1 @clause_respects_directions(ptr %kb, ptr %cur_clause)
+  br i1 %dir_ok, label %emit.clause, label %dfs.loop
 
 emit.clause:
   call void @llvm.memcpy.p0.p0.i64(ptr %out_clause, ptr %cur_clause, i64 %cl_sz, i1 false)
