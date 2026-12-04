@@ -37,12 +37,36 @@ declare void @ip_tester_test_prog(ptr, ptr, ptr, i1)
 declare i32  @ip_combiner_add_rule(ptr, ptr, i32, i32, i32, i32, ptr, ptr, i1)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
-; Initialize %IpJoiner with capacity 64 entries.
+; Exact equality of two dense i64 bitsets of length %nw words.
+define internal i1 @bitset_eq(ptr %a, ptr %b, i32 %nw) {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %m = icmp slt i32 %i, %nw
+  br i1 %m, label %cmp, label %ret.t
+cmp:
+  %pa = getelementptr inbounds i64, ptr %a, i32 %i
+  %pb = getelementptr inbounds i64, ptr %b, i32 %i
+  %va = load i64, ptr %pa, align 8
+  %vb = load i64, ptr %pb, align 8
+  %eq = icmp eq i64 %va, %vb
+  br i1 %eq, label %step, label %ret.f
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+ret.t:
+  ret i1 true
+ret.f:
+  ret i1 false
+}
+
+; Initialize %IpJoiner with capacity 256 entries.
 define i32 @ip_joiner_init(ptr %joiner, ptr %arena, i32 %num_pos, i32 %num_neg) {
 entry:
   %sz_p = getelementptr %IpJoinEntry, ptr null, i32 1
   %sz = ptrtoint ptr %sz_p to i64
-  %bytes = mul i64 %sz, 64
+  %bytes = mul i64 %sz, 256
   %arr = call ptr @ip_arena_alloc(ptr %arena, i64 %bytes, i64 8)
   %is_null = icmp eq ptr %arr, null
   br i1 %is_null, label %err.oom, label %init
@@ -61,7 +85,7 @@ init:
   store ptr %arena, ptr %f0, align 8
   store ptr %arr, ptr %f1, align 8
   store i32 0, ptr %f2, align 4
-  store i32 64, ptr %f3, align 4
+  store i32 256, ptr %f3, align 4
   store i32 %num_pos, ptr %f4, align 4
   store i32 %num_neg, ptr %f5, align 4
   store i32 %pnw, ptr %f6, align 4
@@ -254,20 +278,26 @@ entry:
 loop:
   %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
   %added_cnt = phi i32 [ 0, %entry ], [ %added_cnt.next, %step ]
+  %seen_dup = phi i1 [ false, %entry ], [ %seen_dup.next, %step ]
   %more = icmp slt i32 %i, %cnt
   br i1 %more, label %chk.pair, label %store.self
 
 chk.pair:
   %e = getelementptr inbounds %IpJoinEntry, ptr %arr, i32 %i
+  %p_epos = getelementptr inbounds %IpJoinEntry, ptr %e, i32 0, i32 1
   %p_eneg = getelementptr inbounds %IpJoinEntry, ptr %e, i32 0, i32 2
+  %epos = load ptr, ptr %p_epos, align 8
   %eneg = load ptr, ptr %p_eneg, align 8
+  ; Check for duplicate (pos_bs, neg_bs) coverage so identical partial rules never crowd out joiner slots
+  %peq = call i1 @bitset_eq(ptr %pos_bs, ptr %epos, i32 %pnw)
+  %neq = call i1 @bitset_eq(ptr %neg_bs, ptr %eneg, i32 %nnw)
+  %is_d = and i1 %peq, %neq
+  %sd1 = or i1 %seen_dup, %is_d
   ; Disjoint negative coverage guarantees joined clause has fp == 0!
   %neg_ov = call i1 @ip_bitset_intersects(ptr %neg_bs, ptr %eneg, i32 %nnw)
   br i1 %neg_ov, label %step.keep, label %chk.pos
 
 chk.pos:
-  %p_epos = getelementptr inbounds %IpJoinEntry, ptr %e, i32 0, i32 1
-  %epos = load ptr, ptr %p_epos, align 8
   %pos_ov = call i1 @ip_bitset_intersects(ptr %pos_bs, ptr %epos, i32 %pnw)
   br i1 %pos_ov, label %try.merge, label %step.keep
 
@@ -305,13 +335,16 @@ step.keep:
 
 step:
   %added_cnt.next = phi i32 [ %ac1, %add.joined ], [ %added_cnt, %step.keep ]
+  %seen_dup.next = phi i1 [ %sd1, %add.joined ], [ %sd1, %step.keep ]
   %i.next = add i32 %i, 1
   br label %loop
 
 store.self:
+  %not_dup = xor i1 %seen_dup, true
   %f_cap = getelementptr inbounds %IpJoiner, ptr %joiner, i32 0, i32 3
   %cap = load i32, ptr %f_cap, align 4
-  %has_sp = icmp slt i32 %cnt, %cap
+  %has_sp0 = icmp slt i32 %cnt, %cap
+  %has_sp = and i1 %has_sp0, %not_dup
   br i1 %has_sp, label %do.store, label %done
 
 do.store:

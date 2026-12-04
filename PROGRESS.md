@@ -335,3 +335,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - **Verified**:
   - `iggp-eight-puzzle-legal-move` (`--max-body 4 --max-vars 6`): **100% Precision & 100% Recall** (`TP:1383/1383 TN:3117/3117 FP:0 Size:20`, exact 4-rule optimal Popper solution).
   - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,355 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 33: Coverage-Deduplicated Joiner & `nb <= 5` Support (`iggp-sokoban-goal` Solved — 15/16 IGGP)
+- **Joiner Deduplication & Capacity (`src/combiner/joiner.ll`, `src/loop/loop.ll`)**:
+  - Added exact `(pos_bs, neg_bs)` bitset deduplication (`@bitset_eq`) in `@ip_joiner_add_and_join` so duplicate-coverage partial rules never crowd out joiner slots.
+  - Raised joiner capacity from `64` to `256` and extended `nl.try.joiner` (`-j`) to `nb <= 5`.
+- **Verified**:
+  - `iggp-sokoban-goal` (`-j --max-body 10 --max-vars 6`): **100% Precision & 100% Recall** (`TP:1/1 TN:999/999 FP:0 Size:10`, 9-variable joined rule in 563 KB arena) — **15/16 upstream Popper IGGP games solved**.
+  - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,555 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
