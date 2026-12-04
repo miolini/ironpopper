@@ -248,7 +248,7 @@ unary.init:
 u1.loop:
   %p1 = phi i32 [ 0, %unary.init ], [ %p1.next, %u1.step ]
   %u1m = icmp slt i32 %p1, %np
-  br i1 %u1m, label %u1.chk, label %done
+  br i1 %u1m, label %u1.chk, label %bin.init
 
 u1.chk:
   %pi1 = call ptr @ip_kb_pred_info(ptr %kb, i32 %p1)
@@ -326,6 +326,104 @@ u1.step:
   %p1.next = add i32 %p1, 1
   br label %u1.loop
 
+; Pairwise binary disjointness (bit 1 = 2) and implication (bit 2 = 4) for arity-2 body preds
+bin.init:
+  br label %b1.loop
+
+b1.loop:
+  %bp1 = phi i32 [ 0, %bin.init ], [ %bp1.next, %b1.step ]
+  %b1m = icmp slt i32 %bp1, %np
+  br i1 %b1m, label %b1.chk, label %done
+
+b1.chk:
+  %bpi1 = call ptr @ip_kb_pred_info(ptr %kb, i32 %bp1)
+  %bb1p = getelementptr inbounds %IpPredInfo, ptr %bpi1, i32 0, i32 3
+  %ba1p = getelementptr inbounds %IpPredInfo, ptr %bpi1, i32 0, i32 1
+  %bfc1p = getelementptr inbounds %IpPredInfo, ptr %bpi1, i32 0, i32 8
+  %bisb1 = load i32, ptr %bb1p, align 4
+  %bar1 = load i32, ptr %ba1p, align 4
+  %bfc1 = load i32, ptr %bfc1p, align 4
+  %bok1a = icmp ne i32 %bisb1, 0
+  %bok1b = icmp eq i32 %bar1, 2
+  %bok1c = icmp sgt i32 %bfc1, 0
+  %bok1d = icmp sle i32 %bfc1, 2000
+  %bok1ab = and i1 %bok1a, %bok1b
+  %bok1cd = and i1 %bok1c, %bok1d
+  %bok1 = and i1 %bok1ab, %bok1cd
+  br i1 %bok1, label %b2.init, label %b1.step
+
+b2.init:
+  %bf1p = getelementptr inbounds %IpPredInfo, ptr %bpi1, i32 0, i32 10
+  %bfacts1 = load ptr, ptr %bf1p, align 8
+  br label %b2.loop
+
+b2.loop:
+  %bp2 = phi i32 [ 0, %b2.init ], [ %bp2.next, %b2.step ]
+  %b2m = icmp slt i32 %bp2, %np
+  br i1 %b2m, label %b2.chk, label %b1.step
+
+b2.chk:
+  %same_bp = icmp eq i32 %bp1, %bp2
+  br i1 %same_bp, label %b2.step, label %b2.chk2
+
+b2.chk2:
+  %bpi2 = call ptr @ip_kb_pred_info(ptr %kb, i32 %bp2)
+  %bb2p = getelementptr inbounds %IpPredInfo, ptr %bpi2, i32 0, i32 3
+  %ba2p = getelementptr inbounds %IpPredInfo, ptr %bpi2, i32 0, i32 1
+  %bfc2p = getelementptr inbounds %IpPredInfo, ptr %bpi2, i32 0, i32 8
+  %bisb2 = load i32, ptr %bb2p, align 4
+  %bar2 = load i32, ptr %ba2p, align 4
+  %bfc2 = load i32, ptr %bfc2p, align 4
+  %bok2a = icmp ne i32 %bisb2, 0
+  %bok2b = icmp eq i32 %bar2, 2
+  %bok2c = icmp sgt i32 %bfc2, 0
+  %bok2ab = and i1 %bok2a, %bok2b
+  %bok2 = and i1 %bok2ab, %bok2c
+  br i1 %bok2, label %b.cmp.loop, label %b2.step
+
+b.cmp.loop:
+  %bk = phi i32 [ 0, %b2.chk2 ], [ %bk.next, %b.cmp.step ]
+  %any_hit = phi i1 [ false, %b2.chk2 ], [ %any_hit.next, %b.cmp.step ]
+  %all_hit = phi i1 [ true, %b2.chk2 ], [ %all_hit.next, %b.cmp.step ]
+  %bkm = icmp slt i32 %bk, %bfc1
+  br i1 %bkm, label %b.cmp.body, label %b.cmp.done
+
+b.cmp.body:
+  %boff = shl i32 %bk, 1
+  %bfargs = getelementptr inbounds i32, ptr %bfacts1, i32 %boff
+  %bhit = call i1 @ip_kb_has_fact(ptr %kb, i32 %bp2, ptr %bfargs)
+  %any_hit.next = or i1 %any_hit, %bhit
+  %all_hit.next = and i1 %all_hit, %bhit
+  ; Early exit if both any_hit == true and all_hit == false (neither disjoint nor implies)
+  %not_all = xor i1 %all_hit.next, true
+  %neither = and i1 %any_hit.next, %not_all
+  br i1 %neither, label %b2.step, label %b.cmp.step
+
+b.cmp.step:
+  %bk.next = add i32 %bk, 1
+  br label %b.cmp.loop
+
+b.cmp.done:
+  %is_disj = xor i1 %any_hit, true
+  %m_disj = select i1 %is_disj, i8 2, i8 0
+  %m_imp = select i1 %all_hit, i8 4, i8 0
+  %bmask = or i8 %m_disj, %m_imp
+  %bp1_np = mul i32 %bp1, %np
+  %bidx = add i32 %bp1_np, %bp2
+  %pbd = getelementptr inbounds i8, ptr %disj, i32 %bidx
+  %old_bd = load i8, ptr %pbd, align 1
+  %new_bd = or i8 %old_bd, %bmask
+  store i8 %new_bd, ptr %pbd, align 1
+  br label %b2.step
+
+b2.step:
+  %bp2.next = add i32 %bp2, 1
+  br label %b2.loop
+
+b1.step:
+  %bp1.next = add i32 %bp1, 1
+  br label %b1.loop
+
 done:
   ret i32 0
 
@@ -343,7 +441,7 @@ entry:
   ret i32 %v
 }
 
-; Accessor: check if two unary predicates are disjoint.
+; Accessor: check if two unary predicates are disjoint (bit 0).
 define i1 @ip_bkcons_unary_disjoint(ptr %bkcons, i32 %p1, i32 %p2) {
 entry:
   %p_np = getelementptr inbounds %IpBkCons, ptr %bkcons, i32 0, i32 0
@@ -354,6 +452,28 @@ entry:
   %idx = add i32 %row, %p2
   %pd = getelementptr inbounds i8, ptr %disj, i32 %idx
   %v = load i8, ptr %pd, align 1
-  %res = icmp ne i8 %v, 0
+  %b0 = and i8 %v, 1
+  %res = icmp ne i8 %b0, 0
+  ret i1 %res
+}
+
+; Accessor: check if two binary predicates are disjoint (bit 1) or one implies the other (bit 2).
+define i1 @ip_bkcons_binary_forbid_same(ptr %bkcons, i32 %p1, i32 %p2) {
+entry:
+  %p_np = getelementptr inbounds %IpBkCons, ptr %bkcons, i32 0, i32 0
+  %np = load i32, ptr %p_np, align 4
+  %p_d = getelementptr inbounds %IpBkCons, ptr %bkcons, i32 0, i32 3
+  %disj = load ptr, ptr %p_d, align 8
+  %row1 = mul i32 %p1, %np
+  %idx1 = add i32 %row1, %p2
+  %pd1 = getelementptr inbounds i8, ptr %disj, i32 %idx1
+  %v1 = load i8, ptr %pd1, align 1
+  %row2 = mul i32 %p2, %np
+  %idx2 = add i32 %row2, %p1
+  %pd2 = getelementptr inbounds i8, ptr %disj, i32 %idx2
+  %v2 = load i8, ptr %pd2, align 1
+  %both = or i8 %v1, %v2
+  %b12 = and i8 %both, 6
+  %res = icmp ne i8 %b12, 0
   ret i1 %res
 }

@@ -63,7 +63,12 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Added `succ/2`, `is_list/1`, `prepend/3`, `my_append/3`, `append_/3`, `add/3` to `src/tester/builtins.ll` & arity-3 output binding in `src/tester/tester.ll`
   - [x] Added general `bk.pl` Horn-clause rule parsing (`src/parser/parser.ll`), storage (`src/kb/kb.ll`), and evaluation (`src/tester/tester.ll`)
   - [x] Verified `tests/unit/test_m12_builtins_rules.c` PASS (BK Horn rules + `add/3` + `succ/2` + `prepend/3`)
-- [ ] **M13: Full BK Constraints (`binary_disjoint`, `binary_implies`), 256-bit Masks, Coverage Subsumption, & Greedy Joiner**
+- [x] **M13: Full BK Constraints (`binary_disjoint`, `binary_implies`), 16k Literal Pool, Coverage Subsumption, & Greedy Joiner**
+  - [x] Added `binary_disjoint` and `binary_implies` inference in `src/bkcons/bkcons.ll` and pairwise enforcement in `src/gen/gen.ll`
+  - [x] Expanded literal pool capacity to 16,384 literals (for 120+ predicate IGGP problems)
+  - [x] Added coverage-based subsumption pruning (`@ip_combiner_is_subsumed` in `src/combiner/combiner.ll`, hooked into `src/loop/loop.ll`)
+  - [x] Implemented `no_std` Greedy Joiner (`src/combiner/joiner.ll`, mirroring `popper/joiner.py`)
+  - [x] Verified `tests/unit/test_m13_prune_joiner.c` PASS and 13-module zero-import WASM build (`63,027 bytes`)
 - [ ] **M14: Joint Multi-Clause Recursion & General Multi-Arity PI**
 - [ ] **M15: Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` Index & Counterexample Caching**
 - [ ] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
@@ -164,3 +169,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added general `bk.pl` Horn-clause parsing (`@ip_parse_bk` -> `@ip_kb_add_bk_rule`), non-empty BK-rule detection (`src/bkcons/bkcons.ll`), and recursive evaluation of `kb->bk_rules` in `src/tester/tester.ll`.
 - Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`60,643 bytes`), and `tests/unit/test_m12_builtins_rules.c` PASS.
 - Next up: M13 — Binary BK constraints (`binary_disjoint`, `binary_implies`), 16k literal pool, coverage-based subsumption pruning, and greedy Joiner (`src/combiner/joiner.ll`).
+
+### 2026-12-03 — Task 16: M13 — Binary BK Constraints, Coverage Subsumption & Greedy Joiner
+- Extended `src/bkcons/bkcons.ll` to infer pairwise `binary_disjoint` (bit 1) and `binary_implies` (bit 2) across arity-2 predicates and enforced `@ip_bkcons_binary_forbid_same` in `src/gen/gen.ll`.
+- Expanded literal pool capacity in `src/gen/gen.ll` from 4,096 to 16,384 literals.
+- Implemented `@ip_combiner_is_subsumed` in `src/combiner/combiner.ll` (mirroring `popper/subsume.py`) and wired coverage-based subsumption pruning into `src/loop/loop.ll`.
+- Implemented `src/combiner/joiner.ll` (`@ip_joiner_init`, `@ip_joiner_add_and_join`) merging disjoint-negative partial clauses into consistent composite clauses.
+- Verified all 13 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`63,027 bytes`), and `tests/unit/test_m13_prune_joiner.c` PASS.
+- Next up: M14 — Joint Multi-Clause Recursive Search (`synthesis-contains`, `synthesis-finddupl`, `andersen`) & General Multi-Arity PI Folding.

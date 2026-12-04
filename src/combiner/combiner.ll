@@ -614,3 +614,45 @@ run.bnb:
   %final_mdl = load i32, ptr %f_bmdl, align 4
   ret i32 %final_mdl
 }
+
+; Public: Coverage-based subsumption check (mirrors `popper/subsume.py`).
+; Returns true iff there exists a consistent rule in %comb with size <= %cand_size
+; whose pos_covered bitset is a superset of %pos_bs.
+define i1 @ip_combiner_is_subsumed(ptr %comb, ptr %pos_bs, i32 %cand_size) {
+entry:
+  %f_cnt = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 2
+  %f_arr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 1
+  %f_pnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 6
+  %cnt = load i32, ptr %f_cnt, align 4
+  %arr = load ptr, ptr %f_arr, align 8
+  %pnw = load i32, ptr %f_pnw, align 4
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %more = icmp slt i32 %i, %cnt
+  br i1 %more, label %body, label %ret.false
+
+body:
+  %r = getelementptr inbounds %IpCandRule, ptr %arr, i32 %i
+  %p_rsz = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 1
+  %rsz = load i32, ptr %p_rsz, align 4
+  %sz_ok = icmp sle i32 %rsz, %cand_size
+  br i1 %sz_ok, label %chk.sub, label %step
+
+chk.sub:
+  %p_rpos = getelementptr inbounds %IpCandRule, ptr %r, i32 0, i32 5
+  %rpos = load ptr, ptr %p_rpos, align 8
+  %sub = call i1 @ip_bitset_is_subset(ptr %pos_bs, ptr %rpos, i32 %pnw)
+  br i1 %sub, label %ret.true, label %step
+
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}

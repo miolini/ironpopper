@@ -62,6 +62,7 @@ declare ptr @ip_arena_alloc(ptr, i64, i64)
 declare ptr @ip_kb_pred_info(ptr, i32)
 declare i32 @ip_bkcons_flags(ptr, i32)
 declare i1  @ip_bkcons_unary_disjoint(ptr, i32, i32)
+declare i1  @ip_bkcons_binary_forbid_same(ptr, i32, i32)
 declare i1  @ip_prune_is_pruned(ptr, ptr, i64)
 declare i1  @ip_prune_has_redundant_literal(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
@@ -287,10 +288,10 @@ define i32 @ip_gen_init(
 entry:
   %p_arena = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 0
   %arena = load ptr, ptr %p_arena, align 8
-  ; Allocate literal pool of up to 4096 literals
+  ; Allocate literal pool of up to 16384 literals (supports 120+ pred IGGP problems)
   %lit_sz_ptr = getelementptr %IpLiteral, ptr null, i32 1
   %lit_sz = ptrtoint ptr %lit_sz_ptr to i64
-  %pool_bytes = mul i64 %lit_sz, 4096
+  %pool_bytes = mul i64 %lit_sz, 16384
   %pool = call ptr @ip_arena_alloc(ptr %arena, i64 %pool_bytes, i64 8)
   %is_null = icmp eq ptr %pool, null
   br i1 %is_null, label %err.oom, label %build.pool
@@ -341,7 +342,7 @@ p.enum:
       i32 %head_pid, i32 %head_ar, i32 %h_has_ty, ptr %h_types,
       i32 %pid, i32 %ar, i32 %p_has_ty, ptr %p_types, i32 %flags,
       i32 %max_vars, i32 0, ptr %cur_vars,
-      ptr %pool, i32 %pcnt, i32 4096)
+      ptr %pool, i32 %pcnt, i32 16384)
   br label %p.step
 
 p.skip:
@@ -732,10 +733,33 @@ chk.disj:
   br i1 %disj, label %ret.false, label %step
 
 chk.bin:
-  %same_p = icmp eq i32 %pid, %ppid
   %is_ar2 = icmp eq i32 %ar, 2
-  %chk2 = and i1 %same_p, %is_ar2
-  br i1 %chk2, label %chk.bin.props, label %step
+  %is_par2 = icmp eq i32 %par, 2
+  %both_ar2 = and i1 %is_ar2, %is_par2
+  br i1 %both_ar2, label %chk.bin.any, label %step
+
+chk.bin.any:
+  %same_p = icmp eq i32 %pid, %ppid
+  br i1 %same_p, label %chk.bin.props, label %chk.bin.diff
+
+chk.bin.diff:
+  ; Different binary predicates on identical (v0, v1): forbid if disjoint or implied!
+  %da0p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %da1p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %dpa0p = getelementptr inbounds %IpLiteral, ptr %prev, i32 0, i32 2, i32 0
+  %dpa1p = getelementptr inbounds %IpLiteral, ptr %prev, i32 0, i32 2, i32 1
+  %da0 = load i32, ptr %da0p, align 4
+  %da1 = load i32, ptr %da1p, align 4
+  %dpa0 = load i32, ptr %dpa0p, align 4
+  %dpa1 = load i32, ptr %dpa1p, align 4
+  %deq0 = icmp eq i32 %da0, %dpa0
+  %deq1 = icmp eq i32 %da1, %dpa1
+  %same_args = and i1 %deq0, %deq1
+  br i1 %same_args, label %chk.bin.forbid, label %step
+
+chk.bin.forbid:
+  %forb = call i1 @ip_bkcons_binary_forbid_same(ptr %bkcons, i32 %pid, i32 %ppid)
+  br i1 %forb, label %ret.false, label %step
 
 chk.bin.props:
   %la0p = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0

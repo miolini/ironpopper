@@ -96,8 +96,11 @@ declare i32  @ip_gen_init(ptr, ptr, ptr, i32, i32, i32, i32, i32)
 declare i1   @ip_gen_next_clause(ptr, ptr, ptr, ptr, ptr)
 declare i32  @ip_combiner_init(ptr, ptr, i32, i32, i32)
 declare i32  @ip_combiner_add_rule(ptr, ptr, i32, i32, i32, i32, ptr, ptr, i1)
+declare i1   @ip_combiner_is_subsumed(ptr, ptr, i32)
 declare i1   @ip_combiner_solve_noiseless(ptr, i32)
 declare i32  @ip_combiner_solve_noisy(ptr, i32)
+declare i32  @ip_joiner_init(ptr, ptr, i32, i32)
+declare i32  @ip_joiner_add_and_join(ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 @.str.inv1 = private unnamed_addr constant [4 x i8] c"inv1"
@@ -675,7 +678,12 @@ nl.rp.keep:
   br i1 %do_rec_exit, label %loop.done.comp, label %nl.after.recpool
 
 nl.after.recpool:
-  %learn_spec = or i1 %zero_tp, %is_cons
+  ; Coverage-based subsumption pruning (popper/subsume.py):
+  ; If candidate is inconsistent but its positive coverage is already a subset of a
+  ; smaller/equal consistent rule in comb, prune all specializations!
+  %is_subsumed = call i1 @ip_combiner_is_subsumed(ptr %comb, ptr %tmp_pbs, i32 %rsize)
+  %learn_spec0 = or i1 %zero_tp, %is_cons
+  %learn_spec = or i1 %learn_spec0, %is_subsumed
   br i1 %learn_spec, label %nl.add.ng, label %lff.next.keep
 
 nl.add.ng:
