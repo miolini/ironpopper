@@ -388,3 +388,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added `@ip_builtin_arith_eval` (`+`, `-`, `*`, `//`, `mod`) to `src/tester/builtins.ll`.
 - Extended `src/tester/tester.ll` (`@select_next_lit`, `@eval_body`, `@eval_ground_goal`) to evaluate constant head/body terms, existential & ground negation-as-failure (`\+`), green/red cut commit semantics (`!`), `=`/`\=`/`<`/`>`/`=<`/`>=`, and `is` arithmetic.
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 84,051 B, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 40: Clingo ASP Integrity Constraints in `bias.pl`
+- Extended `@ip_parse_bias` (`src/parser/parser.ll`) to parse Clingo ASP integrity constraints (`:- ... .`):
+  - Per-predicate cardinality bounds: `:- #count{Vars : body_literal(C, P, A, Vars)} > K.` (generalizing `only_once(P)` to arbitrary `K`)
+  - Pairwise mutual exclusion: `:- body_literal(C, P, _, _), body_literal(C, Q, _, _).`
+  - Global predicate prohibition: `:- body_literal(_, P, _, _).` (safely ignoring clause-index-specific rules like `body_literal(1, empty, _, _)`)
+- Enforced all ASP constraints and generalized `max_occ` counting in `@check_pairwise_bk` (`src/gen/gen.ll`).
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 88,417 B, `test_all.ll`, `test_gpu.mlir`).

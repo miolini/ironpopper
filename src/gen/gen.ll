@@ -922,11 +922,80 @@ entry:
   %linfo_oo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
   %p_oo = getelementptr inbounds %IpPredInfo, ptr %linfo_oo, i32 0, i32 20
   %oo_val = load i32, ptr %p_oo, align 4
-  %is_oo = icmp ne i32 %oo_val, 0
+  %is_oo = icmp sgt i32 %oo_val, 0
+  ; Check global ASP constraints (kind 1 = forbid pred, kind 2 = pairwise mutual exclusion)
+  %p_nasp = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 27
+  %nasp = load i32, ptr %p_nasp, align 4
+  %has_asp = icmp sgt i32 %nasp, 0
+  br i1 %has_asp, label %asp.chk.init, label %loop.pre
+
+asp.chk.init:
+  %p_aarr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 26
+  %aarr = load ptr, ptr %p_aarr, align 8
+  br label %asp.chk.loop
+
+asp.chk.loop:
+  %ai = phi i32 [ 0, %asp.chk.init ], [ %ai.next, %asp.chk.step ]
+  %am = icmp slt i32 %ai, %nasp
+  br i1 %am, label %asp.chk.body, label %loop.pre
+
+asp.chk.body:
+  %p_ae = getelementptr inbounds i64, ptr %aarr, i32 %ai
+  %ae = load i64, ptr %p_ae, align 8
+  %akind64 = lshr i64 %ae, 48
+  %akind = trunc i64 %akind64 to i32
+  %ap1_64 = lshr i64 %ae, 24
+  %ap1_m = and i64 %ap1_64, 16777215
+  %ap1 = trunc i64 %ap1_m to i32
+  %is_k1 = icmp eq i32 %akind, 1
+  br i1 %is_k1, label %asp.k1, label %asp.chk.k2
+
+asp.k1:
+  %hit_k1 = icmp eq i32 %pid, %ap1
+  br i1 %hit_k1, label %ret.false, label %asp.chk.step
+
+asp.chk.k2:
+  %is_k2 = icmp eq i32 %akind, 2
+  br i1 %is_k2, label %asp.k2, label %asp.chk.step
+
+asp.k2:
+  %ap2_64 = lshr i64 %ae, 8
+  %ap2_m = and i64 %ap2_64, 65535
+  %ap2 = trunc i64 %ap2_m to i32
+  %m_p1 = icmp eq i32 %pid, %ap1
+  %m_p2 = icmp eq i32 %pid, %ap2
+  %m_any = or i1 %m_p1, %m_p2
+  br i1 %m_any, label %asp.k2.scan, label %asp.chk.step
+
+asp.k2.scan:
+  %other_p = select i1 %m_p1, i32 %ap2, i32 %ap1
+  br label %asp.k2.loop
+
+asp.k2.loop:
+  %ki = phi i32 [ 0, %asp.k2.scan ], [ %ki.next, %asp.k2.step ]
+  %km = icmp slt i32 %ki, %depth
+  br i1 %km, label %asp.k2.chk, label %asp.chk.step
+
+asp.k2.chk:
+  %kp_ptr = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %ki, i32 0
+  %kp_val = load i32, ptr %kp_ptr, align 4
+  %kp_hit = icmp eq i32 %kp_val, %other_p
+  br i1 %kp_hit, label %ret.false, label %asp.k2.step
+
+asp.k2.step:
+  %ki.next = add i32 %ki, 1
+  br label %asp.k2.loop
+
+asp.chk.step:
+  %ai.next = add i32 %ai, 1
+  br label %asp.chk.loop
+
+loop.pre:
   br label %loop
 
 loop:
-  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %i = phi i32 [ 0, %loop.pre ], [ %i.next, %step ]
+  %occ = phi i32 [ 0, %loop.pre ], [ %occ.next, %step ]
   %more = icmp slt i32 %i, %depth
   br i1 %more, label %body, label %ret.true
 
@@ -937,9 +1006,12 @@ body:
   %ppid = load i32, ptr %p_ppid, align 4
   %par = load i32, ptr %p_par, align 4
 
-  ; only_once(P) check
+  ; only_once(P) / #count{... : body_literal(C, P, ...)} > K check
   %same_p_oo = icmp eq i32 %pid, %ppid
-  %bad_oo = and i1 %is_oo, %same_p_oo
+  %occ_add = select i1 %same_p_oo, i32 1, i32 0
+  %occ.next = add i32 %occ, %occ_add
+  %hit_oo = icmp sge i32 %occ.next, %oo_val
+  %bad_oo = and i1 %is_oo, %hit_oo
   br i1 %bad_oo, label %ret.false, label %chk.u.pair
 
 chk.u.pair:

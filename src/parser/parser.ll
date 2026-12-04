@@ -43,6 +43,7 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i32 @ip_kb_add_fact(ptr, i32, ptr)
 declare i32 @ip_kb_add_bk_rule(ptr, ptr)
 declare i32 @ip_kb_add_example(ptr, i1, i32, ptr)
+declare i32 @ip_kb_add_asp_con(ptr, i64)
 declare i32 @ip_interner_intern(ptr, ptr, i64)
 declare ptr @ip_interner_str_ptr(ptr, i32)
 declare i64 @ip_interner_str_len(ptr, i32)
@@ -71,6 +72,8 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.neg              = private unnamed_addr constant [3 x i8]  c"neg"
 @.str.is               = private unnamed_addr constant [2 x i8]  c"is"
 @.str.mod              = private unnamed_addr constant [3 x i8]  c"mod"
+@.str.body_literal     = private unnamed_addr constant [12 x i8] c"body_literal"
+@.str.count            = private unnamed_addr constant [5 x i8]  c"count"
 
 ; Skip whitespace and comments (% ... \n and /* ... */).
 define internal void @lex_skip_ws(ptr %lex) {
@@ -670,6 +673,14 @@ entry:
   %kw = alloca %IpSlice, align 8
   %s1 = alloca %IpSlice, align 8
   %s2 = alloca %IpSlice, align 8
+  %asp_pids = alloca [4 x i32], align 4
+  %asp_cvar = alloca [4 x i1], align 1
+  %asp_nbl = alloca i32, align 4
+  %asp_has_cnt = alloca i1, align 1
+  %asp_cnt_k = alloca i32, align 4
+  %asp_tok = alloca %IpSlice, align 8
+  %asp_a0 = alloca %IpSlice, align 8
+  %asp_a1 = alloca %IpSlice, align 8
   %l0 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 0
   %l1 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 1
   %l2 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 2
@@ -684,9 +695,193 @@ stmt.loop:
   br i1 %eof, label %done, label %read.kw
 
 read.kw:
-  ; Skip leading :- directive if any
+  ; Parse Clingo ASP integrity constraints (:- ... .)
   %is_colon = icmp eq i8 %c, 58
-  br i1 %is_colon, label %skip.stmt, label %do.kw
+  br i1 %is_colon, label %parse.asp.con, label %do.kw
+
+parse.asp.con:
+  %ac_c1 = call i1 @lex_expect(ptr %lex, i8 58)
+  %ac_c2 = call i1 @lex_expect(ptr %lex, i8 45)
+  br i1 %ac_c2, label %asp.init, label %skip.stmt
+
+asp.init:
+  store i32 0, ptr %asp_nbl, align 4
+  store i1 false, ptr %asp_has_cnt, align 1
+  store i32 0, ptr %asp_cnt_k, align 4
+  br label %asp.loop
+
+asp.loop:
+  %ac = call i8 @lex_peek(ptr %lex)
+  %ac_eof = icmp eq i8 %ac, 0
+  %ac_dot = icmp eq i8 %ac, 46
+  %ac_end = or i1 %ac_eof, %ac_dot
+  br i1 %ac_end, label %asp.done, label %asp.chk.hash
+
+asp.chk.hash:
+  %is_hash = icmp eq i8 %ac, 35 ; '#'
+  br i1 %is_hash, label %asp.hash, label %asp.chk.gt
+
+asp.hash:
+  %ch1 = call i1 @lex_expect(ptr %lex, i8 35)
+  %ok_ht = call i1 @lex_read_term(ptr %lex, ptr %asp_tok)
+  br i1 %ok_ht, label %asp.hash.chk, label %asp.loop
+
+asp.hash.chk:
+  %htp = load ptr, ptr %asp_tok, align 8
+  %p_htl = getelementptr inbounds %IpSlice, ptr %asp_tok, i32 0, i32 1
+  %htl = load i64, ptr %p_htl, align 8
+  %is_cnt = call i1 @ip_bytes_eq(ptr %htp, i64 %htl, ptr @.str.count, i64 5)
+  br i1 %is_cnt, label %asp.set.cnt, label %asp.loop
+
+asp.set.cnt:
+  store i1 true, ptr %asp_has_cnt, align 1
+  br label %asp.loop
+
+asp.chk.gt:
+  %is_gt = icmp eq i8 %ac, 62 ; '>'
+  br i1 %is_gt, label %asp.gt, label %asp.chk.ident
+
+asp.gt:
+  %cg1 = call i1 @lex_expect(ptr %lex, i8 62)
+  %ok_k = call i1 @lex_read_term(ptr %lex, ptr %asp_tok)
+  br i1 %ok_k, label %asp.store.k, label %asp.loop
+
+asp.store.k:
+  %kp_a = load ptr, ptr %asp_tok, align 8
+  %p_kl_a = getelementptr inbounds %IpSlice, ptr %asp_tok, i32 0, i32 1
+  %kl_a = load i64, ptr %p_kl_a, align 8
+  %kv = call i32 @slice_to_i32(ptr %kp_a, i64 %kl_a)
+  store i32 %kv, ptr %asp_cnt_k, align 4
+  br label %asp.loop
+
+asp.chk.ident:
+  %is_id = call i1 @is_ident_char(i8 %ac)
+  br i1 %is_id, label %asp.ident, label %asp.skip1
+
+asp.skip1:
+  %p_apos = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 2
+  %apos0 = load i64, ptr %p_apos, align 8
+  %apos1 = add i64 %apos0, 1
+  store i64 %apos1, ptr %p_apos, align 8
+  br label %asp.loop
+
+asp.ident:
+  %ok_id = call i1 @lex_read_term(ptr %lex, ptr %asp_tok)
+  br i1 %ok_id, label %asp.ident.chk, label %asp.skip1
+
+asp.ident.chk:
+  %idp = load ptr, ptr %asp_tok, align 8
+  %p_idl = getelementptr inbounds %IpSlice, ptr %asp_tok, i32 0, i32 1
+  %idl = load i64, ptr %p_idl, align 8
+  %is_bl = call i1 @ip_bytes_eq(ptr %idp, i64 %idl, ptr @.str.body_literal, i64 12)
+  br i1 %is_bl, label %asp.parse.bl, label %asp.loop
+
+asp.parse.bl:
+  %bl_lp = call i1 @lex_expect(ptr %lex, i8 40)
+  br i1 %bl_lp, label %asp.bl.a0, label %asp.loop
+
+asp.bl.a0:
+  %bl_ok0 = call i1 @lex_read_term(ptr %lex, ptr %asp_a0)
+  %bl_cm1 = call i1 @lex_expect(ptr %lex, i8 44)
+  %bl_ok1 = call i1 @lex_read_term(ptr %lex, ptr %asp_a1)
+  %bl_ok = and i1 %bl_ok0, %bl_ok1
+  br i1 %bl_ok, label %asp.bl.rec, label %asp.loop
+
+asp.bl.rec:
+  ; Only record concrete lowercase predicate names (skip uppercase vars / '_')
+  %a1p = load ptr, ptr %asp_a1, align 8
+  %p_a1l = getelementptr inbounds %IpSlice, ptr %asp_a1, i32 0, i32 1
+  %a1l = load i64, ptr %p_a1l, align 8
+  %a1_empty = icmp eq i64 %a1l, 0
+  br i1 %a1_empty, label %asp.loop, label %asp.bl.chklow
+
+asp.bl.chklow:
+  %a1c0 = load i8, ptr %a1p, align 1
+  %lo_a = icmp uge i8 %a1c0, 97
+  %lo_z = icmp ule i8 %a1c0, 122
+  %is_low = and i1 %lo_a, %lo_z
+  br i1 %is_low, label %asp.bl.store, label %asp.loop
+
+asp.bl.store:
+  %cur_nbl = load i32, ptr %asp_nbl, align 4
+  %bl_space = icmp slt i32 %cur_nbl, 4
+  br i1 %bl_space, label %asp.bl.do, label %asp.loop
+
+asp.bl.do:
+  %bl_pid = call i32 @ip_kb_get_or_add_pred(ptr %kb, ptr %a1p, i64 %a1l, i32 0)
+  %bl_p_ok = icmp sge i32 %bl_pid, 0
+  br i1 %bl_p_ok, label %asp.bl.wr, label %asp.loop
+
+asp.bl.wr:
+  %p_ap = getelementptr inbounds [4 x i32], ptr %asp_pids, i32 0, i32 %cur_nbl
+  store i32 %bl_pid, ptr %p_ap, align 4
+  ; Check if ClauseArg (asp_a0) is a variable/wildcard (not a concrete digit 0..9)
+  %a0p = load ptr, ptr %asp_a0, align 8
+  %a0c0 = load i8, ptr %a0p, align 1
+  %d_lo = icmp uge i8 %a0c0, 48
+  %d_hi = icmp ule i8 %a0c0, 57
+  %is_dig = and i1 %d_lo, %d_hi
+  %is_cv = xor i1 %is_dig, true
+  %p_cv = getelementptr inbounds [4 x i1], ptr %asp_cvar, i32 0, i32 %cur_nbl
+  store i1 %is_cv, ptr %p_cv, align 1
+  %nbl1 = add i32 %cur_nbl, 1
+  store i32 %nbl1, ptr %asp_nbl, align 4
+  br label %asp.loop
+
+asp.done:
+  %cd_dot = call i1 @lex_expect(ptr %lex, i8 46)
+  %fnbl = load i32, ptr %asp_nbl, align 4
+  %fhas_cnt = load i1, ptr %asp_has_cnt, align 1
+  %fcnt_k = load i32, ptr %asp_cnt_k, align 4
+  br i1 %fhas_cnt, label %asp.emit.cnt, label %asp.chk.pair
+
+asp.emit.cnt:
+  %cnt_ok1 = icmp eq i32 %fnbl, 1
+  %cnt_ok2 = icmp sge i32 %fcnt_k, 1
+  %cnt_ok = and i1 %cnt_ok1, %cnt_ok2
+  br i1 %cnt_ok, label %asp.do.cnt, label %stmt.loop
+
+asp.do.cnt:
+  %cpid = load i32, ptr %asp_pids, align 4
+  %cpinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %cpid)
+  %p_coo = getelementptr inbounds %IpPredInfo, ptr %cpinfo, i32 0, i32 20
+  store i32 %fcnt_k, ptr %p_coo, align 4
+  br label %stmt.loop
+
+asp.chk.pair:
+  %is_pair = icmp eq i32 %fnbl, 2
+  br i1 %is_pair, label %asp.do.pair, label %asp.chk.single
+
+asp.do.pair:
+  %pp1 = load i32, ptr %asp_pids, align 4
+  %p_pp2 = getelementptr inbounds [4 x i32], ptr %asp_pids, i32 0, i32 1
+  %pp2 = load i32, ptr %p_pp2, align 4
+  %pk_k2 = shl i64 2, 48
+  %pk_p1 = zext i32 %pp1 to i64
+  %pk_p1s = shl i64 %pk_p1, 24
+  %pk_p2 = zext i32 %pp2 to i64
+  %pk_p2s = shl i64 %pk_p2, 8
+  %pk_a = or i64 %pk_k2, %pk_p1s
+  %pk_pair = or i64 %pk_a, %pk_p2s
+  %rc_ap = call i32 @ip_kb_add_asp_con(ptr %kb, i64 %pk_pair)
+  br label %stmt.loop
+
+asp.chk.single:
+  %is_sgl = icmp eq i32 %fnbl, 1
+  br i1 %is_sgl, label %asp.chk.cv, label %stmt.loop
+
+asp.chk.cv:
+  %scv = load i1, ptr %asp_cvar, align 1
+  br i1 %scv, label %asp.do.forbid, label %stmt.loop
+
+asp.do.forbid:
+  %fpid = load i32, ptr %asp_pids, align 4
+  %pk_k1 = shl i64 1, 48
+  %pk_fp = zext i32 %fpid to i64
+  %pk_fps = shl i64 %pk_fp, 24
+  %pk_forb = or i64 %pk_k1, %pk_fps
+  %rc_af = call i32 @ip_kb_add_asp_con(ptr %kb, i64 %pk_forb)
+  br label %stmt.loop
 
 do.kw:
   %ok_kw = call i1 @lex_read_term(ptr %lex, ptr %kw)
