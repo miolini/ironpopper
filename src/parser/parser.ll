@@ -38,6 +38,8 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i32 @ip_kb_add_fact(ptr, i32, ptr)
 declare i32 @ip_kb_add_example(ptr, i1, i32, ptr)
 declare i32 @ip_interner_intern(ptr, ptr, i64)
+declare ptr @ip_interner_str_ptr(ptr, i32)
+declare i64 @ip_interner_str_len(ptr, i32)
 declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 
 ; Constant keyword strings
@@ -902,6 +904,43 @@ done:
 }
 
 ; ============================================================================
+; Check if a slice looks like a non-ground Prolog pattern (starts with [A-Z_], or contains '|' or '_').
+define internal i1 @slice_is_nonground(ptr %data, i64 %len) {
+entry:
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %ret.false, label %chk0
+
+chk0:
+  %c0 = load i8, ptr %data, align 1
+  %up1 = icmp uge i8 %c0, 65 ; 'A'
+  %up2 = icmp ule i8 %c0, 90 ; 'Z'
+  %is_up = and i1 %up1, %up2
+  %is_u0 = icmp eq i8 %c0, 95 ; '_'
+  %bad0 = or i1 %is_up, %is_u0
+  br i1 %bad0, label %ret.true, label %scan.loop
+
+scan.loop:
+  %i = phi i64 [ 0, %chk0 ], [ %i.next, %scan.step ]
+  %more = icmp ult i64 %i, %len
+  br i1 %more, label %scan.body, label %ret.false
+
+scan.body:
+  %p = getelementptr inbounds i8, ptr %data, i64 %i
+  %c = load i8, ptr %p, align 1
+  %is_pipe = icmp eq i8 %c, 124 ; '|'
+  br i1 %is_pipe, label %ret.true, label %scan.step
+
+scan.step:
+  %i.next = add i64 %i, 1
+  br label %scan.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
 ; Parse bk.pl ground facts into %IpKB. Returns IP_OK (0) or error code.
 ; ============================================================================
 define i32 @ip_parse_bk(ptr %kb, ptr %buf, i64 %len) {
@@ -937,6 +976,28 @@ chk.dot:
   br i1 %has_dot, label %add.fact, label %skip.stmt
 
 add.fact:
+  ; Skip non-ground Prolog pattern facts like `tail([_|T],T).` or `head([H|_],H).`
+  %p_si_bk = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  br label %ng.loop
+
+ng.loop:
+  %ngi = phi i32 [ 0, %add.fact ], [ %ngi.next, %ng.step ]
+  %ngm = icmp slt i32 %ngi, %ar
+  br i1 %ngm, label %ng.body, label %do.add.fact
+
+ng.body:
+  %p_nga = getelementptr inbounds [8 x i32], ptr %args, i32 0, i32 %ngi
+  %ng_sid = load i32, ptr %p_nga, align 4
+  %ng_sp = call ptr @ip_interner_str_ptr(ptr %p_si_bk, i32 %ng_sid)
+  %ng_sl = call i64 @ip_interner_str_len(ptr %p_si_bk, i32 %ng_sid)
+  %is_ng = call i1 @slice_is_nonground(ptr %ng_sp, i64 %ng_sl)
+  br i1 %is_ng, label %stmt.loop, label %ng.step
+
+ng.step:
+  %ngi.next = add i32 %ngi, 1
+  br label %ng.loop
+
+do.add.fact:
   %pid_val = load i32, ptr %pid, align 4
   %rc = call i32 @ip_kb_add_fact(ptr %kb, i32 %pid_val, ptr %args)
   %ok = icmp eq i32 %rc, 0

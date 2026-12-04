@@ -48,6 +48,7 @@ declare ptr @ip_arena_calloc(ptr, i64, i64)
 declare ptr @ip_kb_pred_info(ptr, i32)
 declare i1  @ip_kb_has_fact(ptr, i32, ptr)
 declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
+declare i32 @ip_builtin_kind(ptr, i32)
 
 ; Analyze %kb and populate %bkcons (allocated from %kb->arena).
 ; Returns IP_OK (0) or IP_ERR_OOM (1).
@@ -96,6 +97,35 @@ pred.check.cnt:
   br i1 %is_empty, label %mark.empty, label %pred.check.ar2
 
 mark.empty:
+  ; Check if this predicate is a built-in (list/arithmetic/robot) before marking empty
+  %bkind = call i32 @ip_builtin_kind(ptr %kb, i32 %p)
+  %is_builtin = icmp ne i32 %bkind, 0
+  br i1 %is_builtin, label %mark.builtin, label %do.mark.empty
+
+mark.builtin:
+  ; Functional, irreflexive, asymmetric binary builtins:
+  ; head(1), tail(2), last(4), inc(10), dec(11), len(14), up(15), down(16), right(17), left(18)
+  %pf_b = getelementptr inbounds i32, ptr %flags, i32 %p
+  %is_fn = icmp eq i32 %bkind, 1
+  %is_fn2 = icmp eq i32 %bkind, 2
+  %is_fn4 = icmp eq i32 %bkind, 4
+  %is_fn10 = icmp eq i32 %bkind, 10
+  %is_fn11 = icmp eq i32 %bkind, 11
+  %is_fn14 = icmp eq i32 %bkind, 14
+  %is_fn15 = icmp sge i32 %bkind, 15
+  %is_fn18 = icmp sle i32 %bkind, 18
+  %is_rob = and i1 %is_fn15, %is_fn18
+  %f_a = or i1 %is_fn, %is_fn2
+  %f_b = or i1 %is_fn4, %is_fn10
+  %f_c = or i1 %is_fn11, %is_fn14
+  %f_ab = or i1 %f_a, %f_b
+  %f_cr = or i1 %f_c, %is_rob
+  %f_all = or i1 %f_ab, %f_cr
+  %bflags = select i1 %f_all, i32 22, i32 0
+  store i32 %bflags, ptr %pf_b, align 4
+  br label %pred.step
+
+do.mark.empty:
   %pf_e = getelementptr inbounds i32, ptr %flags, i32 %p
   store i32 1, ptr %pf_e, align 4
   br label %pred.step

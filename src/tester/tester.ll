@@ -71,6 +71,9 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i1  @ip_kb_has_fact(ptr, i32, ptr)
 declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
 declare i32 @ip_kb_arg1_bucket(ptr, i32, i32)
+declare i32 @ip_builtin_kind(ptr, i32)
+declare i1  @ip_builtin_ready(i32, i32)
+declare i32 @ip_builtin_eval(ptr, i32, ptr, i32, i32, ptr)
 declare i32 @ip_bitset_words(i32)
 declare void @ip_bitset_clear(ptr, i32)
 declare void @ip_bitset_set(ptr, i32)
@@ -230,6 +233,20 @@ sc.rule_unbound:
   br label %cmp.best
 
 sc.kb_unbound:
+  %bk_sc = call i32 @ip_builtin_kind(ptr %kb, i32 %pid)
+  %is_bk_sc = icmp ne i32 %bk_sc, 0
+  br i1 %is_bk_sc, label %sc.builtin, label %sc.kb_regular
+
+sc.builtin:
+  %lb0 = zext i1 %a0_b to i32
+  %lb1_i = zext i1 %a1_b to i32
+  %lb1 = shl i32 %lb1_i, 1
+  %lbm = or i32 %lb0, %lb1
+  %bk_rdy = call i1 @ip_builtin_ready(i32 %bk_sc, i32 %lbm)
+  %sc_bk = select i1 %bk_rdy, i32 10, i32 500000
+  br label %cmp.best
+
+sc.kb_regular:
   %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
   %p_fc = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 8
   %fc = load i32, ptr %p_fc, align 4
@@ -239,7 +256,7 @@ sc.kb_unbound:
   br label %cmp.best
 
 cmp.best:
-  %score = phi i32 [ %sc0, %sc.all_bound ], [ %sc_ru, %sc.rule_unbound ], [ %sc_kb, %sc.kb_unbound ]
+  %score = phi i32 [ %sc0, %sc.all_bound ], [ %sc_ru, %sc.rule_unbound ], [ %sc_bk, %sc.builtin ], [ %sc_kb, %sc.kb_regular ]
   %better = icmp slt i32 %score, %best_score
   %b_idx = select i1 %better, i32 %i, i32 %best_idx
   %b_sc = select i1 %better, i32 %score, i32 %best_score
@@ -342,8 +359,68 @@ rule.unbound:
   %ok_pi = call i1 @eval_pi_lit(ptr %kb, ptr %prog, ptr %clause, ptr %lit, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
   ret i1 %ok_pi
 
-; --- KB ground predicate ---
+; --- KB ground predicate or Builtin ---
 handle.kb.lit:
+  %bkind = call i32 @ip_builtin_kind(ptr %kb, i32 %pid)
+  %is_builtin = icmp ne i32 %bkind, 0
+  br i1 %is_builtin, label %handle.builtin, label %handle.kb.ground
+
+handle.builtin:
+  ; Build lit_bmask (bit 0 = arg0 bound, bit 1 = arg1 bound)
+  %p_bv0 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %bv0 = load i32, ptr %p_bv0, align 4
+  %bv0b = shl i32 1, %bv0
+  %b0_i = and i32 %bound_mask, %bv0b
+  %b0_f = icmp ne i32 %b0_i, 0
+  %lbm0 = zext i1 %b0_f to i32
+  %has_a1_b = icmp sge i32 %arity, 2
+  br i1 %has_a1_b, label %hb.chk1, label %hb.run
+
+hb.chk1:
+  %p_bv1 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %bv1 = load i32, ptr %p_bv1, align 4
+  %bv1b = shl i32 1, %bv1
+  %b1_i = and i32 %bound_mask, %bv1b
+  %b1_f = icmp ne i32 %b1_i, 0
+  %lbm1_z = zext i1 %b1_f to i32
+  %lbm1 = shl i32 %lbm1_z, 1
+  %lbm_both = or i32 %lbm0, %lbm1
+  br label %hb.run
+
+hb.run:
+  %lit_bmask = phi i32 [ %lbm0, %handle.builtin ], [ %lbm_both, %hb.chk1 ]
+  %bv1_phi = phi i32 [ 0, %handle.builtin ], [ %bv1, %hb.chk1 ]
+  %b1_bound = phi i1 [ true, %handle.builtin ], [ %b1_f, %hb.chk1 ]
+  %out_a1 = alloca i32, align 4
+  br label %hb.loop
+
+hb.loop:
+  %biter = phi i32 [ 0, %hb.run ], [ %biter.next, %hb.next ]
+  %bhit = call i32 @ip_builtin_eval(ptr %kb, i32 %bkind, ptr %gargs, i32 %lit_bmask, i32 %biter, ptr %out_a1)
+  %bok = icmp ne i32 %bhit, 0
+  br i1 %bok, label %hb.bind, label %ret.false
+
+hb.bind:
+  br i1 %b1_bound, label %hb.recurse.same, label %hb.bind.a1
+
+hb.bind.a1:
+  %new_a1 = load i32, ptr %out_a1, align 4
+  %p_env1 = getelementptr inbounds i32, ptr %env, i32 %bv1_phi
+  store i32 %new_a1, ptr %p_env1, align 4
+  %bv1_bit = shl i32 1, %bv1_phi
+  %new_bm = or i32 %bound_mask, %bv1_bit
+  %ok_b1 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %new_bm, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_b1, label %ret.true, label %hb.next
+
+hb.recurse.same:
+  %ok_b0 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_b0, label %ret.true, label %hb.next
+
+hb.next:
+  %biter.next = add i32 %biter, 1
+  br label %hb.loop
+
+handle.kb.ground:
   br i1 %all_b, label %kb.all.bound, label %kb.search
 
 kb.all.bound:

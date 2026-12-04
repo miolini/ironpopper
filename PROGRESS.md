@@ -41,7 +41,12 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] `only_once(P)` parsing and pairwise enforcement in generator
   - [x] `direction(P, (in/out,...))` fixpoint grounding-order validation in generator
   - [x] Compound functor term parsing (`w(0,0)`, etc.) in zero-copy lexer
-- [ ] **M8: `no_std` List, Arithmetic, & Robot Built-in Evaluator (`src/tester/builtins.ll`)**
+- [x] **M8: `no_std` List, Arithmetic, & Robot Built-in Evaluator (`src/tester/builtins.ll`)**
+  - [x] List builtins (`head`, `tail`, `empty`, `last`, `element`, `length`) over interned list terms
+  - [x] Arithmetic builtins (`zero`, `one`, `even`, `odd`, `increment`, `decrement`, `geq`, `gt`)
+  - [x] Robot grid builtins (`up`, `down`, `left`, `right`, `at_left`, `at_bottom`, `at_right`, `at_top`)
+  - [x] Non-ground Prolog pattern skipping in `bk.pl` parser (`tail([_|T],T).`, etc.)
+  - [x] Verified end-to-end on real Popper `synthesis-alleven` (exact Size: 7 in 60 programs!) and `robots-linear` (exact Size: 6)
 - [ ] **M9: Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`)**
 - [ ] **M10: Exact Noisy MDL Branch-and-Bound Combiner & Multi-Clause Recursion**
 - [ ] **M11: Full-Parity Benchmark Suite vs Original Popper 5.0.0**
@@ -111,3 +116,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Enforced `unique_type`, `only_once`, and `direction(P, (in/out,...))` fixpoint grounding validation in `src/gen/gen.ll`.
 - Verified all 11 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`46,204 bytes`), and `tests/unit/test_m7_bias.c` PASS.
 - Next up: M8 — `no_std` list, arithmetic, and robot built-in predicate evaluator (`src/tester/builtins.ll`).
+
+### 2026-12-03 — Task 11: M8 — `no_std` List, Arithmetic & Robot Built-in Evaluator (`src/tester/builtins.ll`)
+- Implemented `src/tester/builtins.ll`: pure `no_std` evaluator for 22 Prolog builtins (`head`, `tail`, `empty`, `last`, `element`, `length`, `zero`, `one`, `even`, `odd`, `increment`, `decrement`, `geq`, `gt`, `up`, `down`, `left`, `right`, `at_left`, `at_bottom`, `at_right`, `at_top`).
+- Integrated builtin detection into `src/bkcons/bkcons.ll` (non-empty + irreflexive/asymmetric/functional flags) and direction-aware scheduling into `src/tester/tester.ll`.
+- Updated `src/parser/parser.ll` to skip non-ground pattern facts (`tail([_|T],T).`, `head([H|_],H).`) when parsing `bk.pl`.
+- Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`52,998 bytes`), `tests/unit/test_m8_builtins.c`, and real Popper benchmarks `synthesis-alleven` (TP:4/4 FP:0 Size:7 in 60 programs) & `robots-linear` (TP:1/1 FP:0 Size:6).
+- Next up: M9 — Unsat Core Minimization & Redundant Literal Pruning (`src/prune/`, `src/gen/`, `src/loop/`).
