@@ -222,12 +222,26 @@ err.oom:
 }
 
 ; Add a specialization nogood from %clause (auto-grows in arena).
+; Keeps small nogoods (num_body <= 3, up to 1024 entries) to avoid O(N^2) scan blowup.
 define i32 @ip_prune_add_nogood(ptr %store, ptr %clause) {
 entry:
+  %p_cnb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
+  %cnb = load i32, ptr %p_cnb, align 4
+  %too_big = icmp sgt i32 %cnb, 4
+  br i1 %too_big, label %ret.skip, label %chk.limit
+
+chk.limit:
   %f_cnt = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 2
+  %cnt = load i32, ptr %f_cnt, align 4
+  %at_lim = icmp sge i32 %cnt, 1024
+  br i1 %at_lim, label %ret.skip, label %chk.grow
+
+ret.skip:
+  ret i32 0
+
+chk.grow:
   %f_cap = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 3
   %f_arr = getelementptr inbounds %IpPruneStore, ptr %store, i32 0, i32 1
-  %cnt = load i32, ptr %f_cnt, align 4
   %cap = load i32, ptr %f_cap, align 4
   %arr = load ptr, ptr %f_arr, align 8
   %need_grow = icmp sge i32 %cnt, %cap
@@ -254,7 +268,7 @@ copy.old:
   br label %insert
 
 insert:
-  %cur_arr = phi ptr [ %arr, %entry ], [ %new_arr, %copy.old ]
+  %cur_arr = phi ptr [ %arr, %chk.grow ], [ %new_arr, %copy.old ]
   %ng = getelementptr inbounds %IpNogood, ptr %cur_arr, i32 %cnt
   %pmask = call i64 @ip_clause_pred_mask(ptr %clause)
   %p_har = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 0, i32 1

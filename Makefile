@@ -41,27 +41,26 @@ $(LINKED_BC): $(CORE_BC)
 	$(LLVM_LINK) $(CORE_BC) -o $@
 	$(OPT) -passes=verify -disable-output $@
 
-# Optimize linked bitcode
-$(OPT_BC): $(LINKED_BC)
-	$(OPT) $(OPT_LEVEL) $< -o $@
-	$(OPT) -passes=verify -disable-output $@
-
 verify: $(LINKED_BC)
 	@echo "[OK] All $(words $(CORE_LL)) LLVM IR modules verified."
 
-# Compile to host native object file
-$(NATIVE_OBJ): $(OPT_BC)
-	$(LLC) $(OPT_LEVEL) -filetype=obj $< -o $@
+# Compile to host native object file (optimize with host datalayout)
+$(NATIVE_OBJ): $(LINKED_BC)
+	$(OPT) $(OPT_LEVEL) $< -o $(BUILD_DIR)/ironpopper_core.native.opt.bc
+	$(OPT) -passes=verify -disable-output $(BUILD_DIR)/ironpopper_core.native.opt.bc
+	$(LLC) $(OPT_LEVEL) -filetype=obj $(BUILD_DIR)/ironpopper_core.native.opt.bc -o $@
 
 native: $(NATIVE_OBJ)
 	@echo "[OK] Compiled native object: $(NATIVE_OBJ)"
 
-# Compile to wasm32-unknown-unknown and link with zero external imports (proves no_std)
-$(WASM_OBJ): $(OPT_BC)
-	$(LLC) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown -filetype=obj $< -o $@
+# Compile to wasm32-unknown-unknown (optimize with wasm32 datalayout!) and link with zero external imports
+$(WASM_OBJ): $(LINKED_BC)
+	$(OPT) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown $< -o $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc
+	$(OPT) -passes=verify -disable-output $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc
+	$(LLC) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown -filetype=obj $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc -o $@
 
 $(WASM_BIN): $(WASM_OBJ)
-	$(WASM_LD) --no-entry --export-dynamic --allow-undefined-file=/dev/null $< -o $@
+	$(WASM_LD) --no-entry --export-dynamic --export=__heap_base -z stack-size=262144 --initial-memory=33554432 --max-memory=67108864 --allow-undefined-file=/dev/null $< -o $@
 	@echo "[OK] Linked zero-import no_std WASM binary: $(WASM_BIN) ($$(wc -c < $(WASM_BIN) | tr -d ' ') bytes)"
 
 wasm: $(WASM_BIN)

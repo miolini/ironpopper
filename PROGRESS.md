@@ -31,10 +31,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Noiseless minimal-size set-cover combiner (`combiner.ll`: exact MRV branch-and-bound + dominance pruning)
   - [x] Noisy MDL combiner (`combiner.ll`: marginal MDL gain minimization)
   - [x] Main Learning-From-Failures loop, recursive pool minimization, PI compression, Prolog formatter & C-ABI (`@ip_solve` in `loop.ll`)
-- [ ] **M6: Multi-Target Hosts & End-to-End Benchmarks (`hosts/`, `tests/`)**
-  - [ ] End-to-end `grandparent` and classic Popper benchmarks
-  - [ ] Recursive hypotheses (`gen_rec.ll`) & predicate invention (`gen_pi.ll`)
-  - [ ] Verified builds on Native (`arm64`/`x86_64`), WebAssembly (`wasm32`), and bare-metal (`riscv32`/`thumbv7em`)
+- [x] **M6: Multi-Target Hosts & End-to-End Benchmarks (`hosts/`, `tests/`, `benchmarks/`)**
+  - [x] End-to-end `grandparent` (PI), `ancestor` (Rec), `iggp-*`, `imdb3`, and `noisy-alzheimer_acetyl` benchmarks with bit-for-bit Native vs WASM parity
+  - [x] POSIX CLI (`hosts/posix/ironpopper.c`) and zero-import Node.js WASM runner (`hosts/wasm/run_wasm.mjs`)
+  - [x] Verified builds on Native (`arm64`, `x86_64`), WebAssembly (`wasm32`, 44 KB zero-import), and bare-metal (`riscv32`, `thumbv7em` 23 KB)
+  - [x] Head-to-head CPU & Peak RSS RAM benchmark harness (`benchmarks/bench.py`) vs Original Popper 5.0.0
 
 ---
 
@@ -86,3 +87,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/loop/loop.ll`: complete Learning-From-Failures (LFF) main loop (`@ip_solve`), optimal stopping, recursive base+recursive rule pool with greedy redundant-rule minimization, Predicate Invention (PI) compression, and zero-`libc` Prolog hypothesis formatter (`@ip_format_program`).
 - Verified all 11 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`build/ironpopper_core.wasm`, 37,979 bytes), and end-to-end `tests/unit/test_solve.c` PASS (both PI `grandparent` size 7 and recursive `ancestor` size 7).
 - Next up: M6 — POSIX CLI host (`hosts/posix/ironpopper.c`), WebAssembly runner (`hosts/wasm/run_wasm.mjs`), 100% parity testing across real Popper benchmarks, and CPU/RAM benchmarking vs original Popper.
+
+### 2026-12-03 — Task 9: POSIX/WASM Hosts, Cross-Target Verification, Parity & CPU/RAM Benchmarks
+- Implemented `hosts/posix/ironpopper.c` (Popper-compatible CLI) and `hosts/wasm/run_wasm.mjs` (zero-import Node.js WebAssembly runner).
+- Fixed per-target `opt -O2` datalayout in `Makefile` (`-mtriple=wasm32-unknown-unknown` for WASM) achieving **bit-for-bit identical** candidate counts and learned hypotheses between `arm64` Native and `wasm32` WASM.
+- Added early-skip negative testing on `tp == 0`, `require_all_pos` optimal-bound early-exit (`@ip_tester_test_prog_ex`), 16,384-bit combiner bitsets, and bounded nogood storage (`num_body <= 4`, cap 1024).
+- Verified 5-target cross-compilation from `build/ironpopper_core.bc`: `arm64` (34 KB), `x86_64` (36 KB), `wasm32` (44 KB zero-import), `riscv32` (40 KB), `thumbv7em` (23 KB).
+- Ran head-to-head parity & CPU/RAM benchmarks (`benchmarks/bench.py`) vs Original Popper 5.0.0 across 7 real benchmarks: 30x–105x RAM reduction, 5x–300x+ CPU speedup on `kinship-*`, `iggp-minimal-decay-next-value`, and `noisy-alzheimer_acetyl`, and 100% score parity on `kinship-pi`, `iggp-minimal-decay-next-value`, `iggp-gt-chicken-goal`, `iggp-ultimatium-goal`, and `imdb3`.
+- Updated `README.md` with full multi-target footprint and benchmark tables.

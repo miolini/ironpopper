@@ -858,15 +858,15 @@ define i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %
 entry:
   %stack = alloca [16 x %IpCallFrame], align 4
   %steps = alloca i32, align 4
-  store i32 50000, ptr %steps, align 4
+  store i32 4096, ptr %steps, align 4
   %res = call i1 @eval_ground_goal(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args, ptr %stack, i32 0, ptr %steps)
   ret i1 %res
 }
 
 ; Public: Test %prog against all positive and negative examples in %kb.
-; Populates %out_res (pos_covered and neg_covered bitsets must be pre-allocated by caller, or null).
-; If %stop_on_neg is true (noiseless mode), can still compute full negs or early-exit on first fp.
-define void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg) {
+; If %stop_on_neg is true, early-exits on first fp and skips negs if tp == 0.
+; If %require_all_pos is true, early-exits on the first uncovered positive example!
+define void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 %require_all_pos) {
 entry:
   %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
   %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
@@ -929,16 +929,24 @@ pos.setbit:
   br label %pos.step
 
 pos.miss:
-  br label %pos.step
+  br i1 %require_all_pos, label %finish.miss_pos, label %pos.step
+
+finish.miss_pos:
+  br label %finish
 
 pos.step:
   %tp.next = phi i32 [ %tp1, %pos.hit ], [ %tp1, %pos.setbit ], [ %tp, %pos.miss ]
   %pi.next = add i32 %pi, 1
   br label %pos.loop
 
-; Test negative examples
+; Test negative examples (skip completely if stop_on_neg && tp == 0!)
 neg.loop.init:
-  br label %neg.loop
+  %tp_is_zero = icmp eq i32 %tp, 0
+  %skip_negs = and i1 %stop_on_neg, %tp_is_zero
+  br i1 %skip_negs, label %finish.skip, label %neg.loop
+
+finish.skip:
+  br label %finish
 
 neg.loop:
   %ni = phi i32 [ 0, %neg.loop.init ], [ %ni.next, %neg.step ]
@@ -976,8 +984,9 @@ finish.early:
   br label %finish
 
 finish:
-  %final_fp = phi i32 [ %fp, %neg.loop ], [ %fp1, %finish.early ]
-  %fn = sub i32 %npos, %tp
+  %final_tp = phi i32 [ %tp, %neg.loop ], [ %tp, %finish.early ], [ %tp, %finish.skip ], [ 0, %finish.miss_pos ]
+  %final_fp = phi i32 [ %fp, %neg.loop ], [ %fp1, %finish.early ], [ 0, %finish.skip ], [ 0, %finish.miss_pos ]
+  %fn = sub i32 %npos, %final_tp
   %tn = sub i32 %nneg, %final_fp
   %incons_b = icmp sgt i32 %final_fp, 0
   %incons = zext i1 %incons_b to i32
@@ -992,11 +1001,18 @@ finish:
   %r3 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 3
   %r4 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 4
   %r5 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 5
-  store i32 %tp, ptr %r0, align 4
+  store i32 %final_tp, ptr %r0, align 4
   store i32 %fn, ptr %r1, align 4
   store i32 %tn, ptr %r2, align 4
   store i32 %final_fp, ptr %r3, align 4
   store i32 %incons, ptr %r4, align 4
   store i32 %mdl, ptr %r5, align 4
+  ret void
+}
+
+; Public wrapper preserving 4-arg ABI.
+define void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg) {
+entry:
+  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 false)
   ret void
 }

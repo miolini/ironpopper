@@ -329,8 +329,8 @@ mrv.done:
   br i1 %no_e, label %ret, label %branch.init
 
 branch.init:
-  ; Allocate temporary bitset on stack (up to 64 words = 4096 examples!)
-  %next_uncov = alloca [64 x i64], align 8
+  ; Allocate temporary bitset on stack (up to 256 words = 16,384 examples)
+  %next_uncov = alloca [256 x i64], align 8
   br label %br.loop
 
 br.loop:
@@ -377,7 +377,7 @@ entry:
   %f_pnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 6
   %npos = load i32, ptr %f_npos, align 4
   %pnw = load i32, ptr %f_pnw, align 4
-  %uncov = alloca [64 x i64], align 8
+  %uncov = alloca [256 x i64], align 8
   call void @ip_bitset_clear(ptr %uncov, i32 %pnw)
   call void @ip_bitset_fill(ptr %uncov, i32 %npos)
   %cur_sel = alloca [64 x i32], align 4
@@ -406,8 +406,8 @@ entry:
   %pnw = load i32, ptr %f_pnw, align 4
   %nnw = load i32, ptr %f_nnw, align 4
 
-  %cov_pos = alloca [64 x i64], align 8
-  %cov_neg = alloca [64 x i64], align 8
+  %cov_pos = alloca [256 x i64], align 8
+  %cov_neg = alloca [256 x i64], align 8
   %sel = alloca [64 x i32], align 4
   call void @ip_bitset_clear(ptr %cov_pos, i32 %pnw)
   call void @ip_bitset_clear(ptr %cov_neg, i32 %nnw)

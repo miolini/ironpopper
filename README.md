@@ -112,14 +112,41 @@ brew install llvm lld
 export LLVM_BIN=/opt/homebrew/opt/llvm/bin
 ```
 
-Once the build harness (`Makefile`) is added in the next milestone:
-```bash
-make verify        # Assemble all .ll modules and run opt -passes=verify
-make native        # Compile core bitcode to native object & run tests
-make wasm          # Compile core bitcode to wasm32 & link with wasm-ld (--no-entry)
-```
+## Verified Multi-Target Builds & Footprint
 
----
+All 11 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile cleanly from the same target-agnostic `build/ironpopper_core.bc` with **zero `libc` / zero external imports**:
+
+| Target Triple | Artifact | Size |
+| :--- | :--- | :---: |
+| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` / `build/ironpopper` | 34 KB / 70 KB |
+| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 36 KB |
+| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 44 KB |
+| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 40 KB |
+| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 23 KB |
+
+## Head-to-Head Parity & CPU / RAM Benchmarks vs Original Popper 5.0.0
+
+Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact user+sys CPU time and Maximum Resident Set Size) using `python3 benchmarks/bench.py`:
+
+| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | RAM Reduction |
+| :--- | :--- | :--- | :--- | :---: |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,380 ms / 181.9 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.40 MB | TP:5/5 FP:0 Sz:7 / 80 ms / 50.6 MB | **104.9x** |
+| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 640 ms / 148.1 MB | TP:3/3 FP:0 Sz:9 / <10 ms / 1.8 MB / 0.40 MB | TP:3/3 FP:0 Sz:9 / 70 ms / 48.3 MB | **84.6x** |
+| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 590 ms / 155.7 MB | TP:8/8 FP:0 Sz:9 / 110 ms / 1.7 MB / 0.41 MB | TP:8/8 FP:0 Sz:9 / 250 ms / 52.0 MB | **89.7x** |
+| `iggp-gt-chicken-goal` | TP:1000/1000 FP:0 Sz:6 / 1,850 ms / 267.6 MB | TP:1000/1000 FP:0 Sz:6 / 27.3 s / 7.9 MB / 4.32 MB | TP:1000/1000 FP:0 Sz:6 / 36.3 s / 61.2 MB | **33.9x** |
+| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,840 ms / 257.8 MB | TP:1000/1000 FP:0 Sz:6 / 5.2 s / 8.2 MB / 4.48 MB | TP:1000/1000 FP:0 Sz:6 / 8.8 s / 62.2 MB | **31.5x** |
+| `imdb3` (121k examples) | TP:4075/4075 FP:0 Sz:10 / 4,910 ms / 239.5 MB | TP:4075/4075 FP:0 Sz:10 / 63.4 s / 7.8 MB / 2.61 MB | Bit-for-bit identical IR | **30.6x** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45 s) | TP:482/530 FP:264 Sz:19 / 1,650 ms / 3.1 MB / 1.67 MB | TP:482/530 FP:264 Sz:19 / 2,200 ms / 53.9 MB | **>27x CPU** |
+
+## Usage
+
+```bash
+make test cli wasm                                  # Verify IR, run unit tests, build native CLI & WASM
+./build/ironpopper --stats <problem_dir>            # Run native CLI
+./build/ironpopper --noisy <problem_dir>            # Noisy MDL mode
+node hosts/wasm/run_wasm.mjs <problem_dir>          # Run zero-import WASM binary
+python3 benchmarks/bench.py                         # Run head-to-head benchmark vs Popper
+```
 
 ## Project Status & Contributing
 

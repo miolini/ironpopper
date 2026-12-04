@@ -86,6 +86,7 @@ declare i32  @ip_parse_bias(ptr, ptr, i64)
 declare i32  @ip_parse_bk(ptr, ptr, i64)
 declare i32  @ip_parse_exs(ptr, ptr, i64)
 declare void @ip_tester_test_prog(ptr, ptr, ptr, i1)
+declare void @ip_tester_test_prog_ex(ptr, ptr, ptr, i1, i1)
 declare i32  @ip_bkcons_infer(ptr, ptr)
 declare i32  @ip_prune_init(ptr, ptr, i32)
 declare i32  @ip_prune_add_nogood(ptr, ptr)
@@ -541,8 +542,20 @@ test.single:
   store ptr %cand_cl, ptr %pp0, align 8
   store i32 1, ptr %pp1, align 4
   store i32 %rsize, ptr %pp2, align 4
-  %stop_neg = xor i1 %noisy, true
-  call void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %tres, i1 %stop_neg)
+  ; For length-1 potential recursive base clauses, check negatives even when tp == 0
+  %is_rec_base_cand = icmp ne i32 %allow_rec, 0
+  %is_nb1_cand = icmp eq i32 %nb, 1
+  %need_full_neg = and i1 %is_rec_base_cand, %is_nb1_cand
+  %no_fast_neg = or i1 %noisy, %need_full_neg
+  %stop_neg = xor i1 %no_fast_neg, true
+  ; If a complete noiseless solution of size B already exists and rsize + 2 >= B,
+  ; this rule can only improve B if it covers 100% of positive examples by itself!
+  %rsize_p2 = add i32 %rsize, 2
+  %best_sz_chk = load i32, ptr %p_comb_bsz, align 4
+  %only_single_beats = icmp sge i32 %rsize_p2, %best_sz_chk
+  %req_all_p1 = and i1 %stop_neg, %has_complete
+  %req_all_pos = and i1 %req_all_p1, %only_single_beats
+  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %tres, i1 %stop_neg, i1 %req_all_pos)
   br label %after.test
 
 test.rec:
