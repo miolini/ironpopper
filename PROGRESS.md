@@ -328,3 +328,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `iggp-horseshoe-next-cell` (`-j`): `TP:660/660 TN:1620/1620 FP:0`
   - `iggp-buttons-goal` (`-j`): `TP:22/22 TN:22/22 FP:0 Size:13` (exact 8-literal joined `int_100` rule!)
   - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,349 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 32: Fix Premature Joiner Exit Bug & Verify `iggp-eight-puzzle-legal-move`
+- **Joiner Early-Exit Bug Fix (`src/loop/loop.ll`)**:
+  - Guarded `%perfect_single` in `nl.solve` with `%is_cons` (`%tp == %npos && %is_cons`) so `-j` (joiner) no longer exits the entire LFF loop prematurely when joining an inconsistent rule whose `tp == npos` (previously exited at program #12 on `iggp-polgrimage-goal`).
+- **Verified**:
+  - `iggp-eight-puzzle-legal-move` (`--max-body 4 --max-vars 6`): **100% Precision & 100% Recall** (`TP:1383/1383 TN:3117/3117 FP:0 Size:20`, exact 4-rule optimal Popper solution).
+  - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,355 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).

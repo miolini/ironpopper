@@ -856,8 +856,9 @@ nl.comb:
 nl.solve:
   %now_comp = call i1 @ip_combiner_solve_noiseless(ptr %comb, i32 %max_rules)
   %hc1 = or i1 %has_complete, %now_comp
-  ; Fast exit if single rule covers all pos with optimal size
-  %perfect_single = icmp eq i32 %tp, %npos
+  ; Fast exit ONLY if this consistent single rule covers all pos with optimal size
+  %tp_all_pos = icmp eq i32 %tp, %npos
+  %perfect_single = and i1 %tp_all_pos, %is_cons
   br i1 %perfect_single, label %loop.done.comp, label %lff.next.upd
 
 loop.done.comp:
