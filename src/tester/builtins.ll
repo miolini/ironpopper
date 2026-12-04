@@ -892,7 +892,31 @@ cmp.load:
   %ok_c0 = call i1 @parse_i64(ptr %sp_c0, i64 %sl_c0, ptr %v0_tmp)
   %ok_c1 = call i1 @parse_i64(ptr %sp_c1, i64 %sl_c1, ptr %v1_tmp)
   %ok_c = and i1 %ok_c0, %ok_c1
-  br i1 %ok_c, label %cmp.eval, label %ret.fail
+  br i1 %ok_c, label %cmp.eval, label %cmp.try.f64
+
+cmp.try.f64:
+  %f0_tmp = alloca double, align 8
+  %f1_tmp = alloca double, align 8
+  %ok_f0 = call i1 @parse_f64(ptr %sp_c0, i64 %sl_c0, ptr %f0_tmp)
+  %ok_f1 = call i1 @parse_f64(ptr %sp_c1, i64 %sl_c1, ptr %f1_tmp)
+  %ok_fc = and i1 %ok_f0, %ok_f1
+  br i1 %ok_fc, label %cmp.eval.f64, label %ret.fail
+
+cmp.eval.f64:
+  %fv0 = load double, ptr %f0_tmp, align 8
+  %fv1 = load double, ptr %f1_tmp, align 8
+  %fge = fcmp oge double %fv0, %fv1
+  %fgt = fcmp ogt double %fv0, %fv1
+  %flt = fcmp olt double %fv0, %fv1
+  %fle = fcmp ole double %fv0, %fv1
+  %fm1 = icmp eq i32 %cmp_mode, 1
+  %fm2 = icmp eq i32 %cmp_mode, 2
+  %fm3 = icmp eq i32 %cmp_mode, 3
+  %fr0 = select i1 %fm1, i1 %fgt, i1 %fge
+  %fr1 = select i1 %fm2, i1 %flt, i1 %fr0
+  %fr = select i1 %fm3, i1 %fle, i1 %fr1
+  %fri = zext i1 %fr to i32
+  ret i32 %fri
 cmp.eval:
   %cv0 = load i64, ptr %v0_tmp, align 8
   %cv1 = load i64, ptr %v1_tmp, align 8
@@ -1255,7 +1279,52 @@ entry:
   %okx = call i1 @parse_i64(ptr %px, i64 %lx, ptr %v0)
   %oky = call i1 @parse_i64(ptr %py, i64 %ly, ptr %v1)
   %ok = and i1 %okx, %oky
-  br i1 %ok, label %calc, label %fail
+  br i1 %ok, label %calc, label %try.f64
+
+try.f64:
+  %fx_p = alloca double, align 8
+  %fy_p = alloca double, align 8
+  %okfx = call i1 @parse_f64(ptr %px, i64 %lx, ptr %fx_p)
+  %okfy = call i1 @parse_f64(ptr %py, i64 %ly, ptr %fy_p)
+  %okf = and i1 %okfx, %okfy
+  br i1 %okf, label %calc.f64, label %fail
+
+calc.f64:
+  %fx = load double, ptr %fx_p, align 8
+  %fy = load double, ptr %fy_p, align 8
+  switch i32 %op, label %fail [
+    i32 0, label %f.add
+    i32 1, label %f.sub
+    i32 2, label %f.mul
+    i32 3, label %f.div
+  ]
+
+f.add:
+  %fr0 = fadd double %fx, %fy
+  br label %emit.f64
+f.sub:
+  %fr1 = fsub double %fx, %fy
+  br label %emit.f64
+f.mul:
+  %fr2 = fmul double %fx, %fy
+  br label %emit.f64
+f.div:
+  %fzero = fcmp oeq double %fy, 0.0
+  br i1 %fzero, label %fail, label %f.div2
+f.div2:
+  %fr3 = fdiv double %fx, %fy
+  br label %emit.f64
+
+emit.f64:
+  %fres = phi double [ %fr0, %f.add ], [ %fr1, %f.sub ], [ %fr2, %f.mul ], [ %fr3, %f.div2 ]
+  %flen = call i64 @fmt_f64(double %fres, ptr %buf)
+  %fsid = call i32 @ip_interner_intern(ptr %p_si, ptr %buf, i64 %flen)
+  %fbad = icmp slt i32 %fsid, 0
+  br i1 %fbad, label %fail, label %ok.f.ret
+
+ok.f.ret:
+  store i32 %fsid, ptr %out_sym, align 4
+  ret i1 true
 
 calc:
   %x = load i64, ptr %v0, align 8
@@ -1307,4 +1376,169 @@ ok.ret:
 
 fail:
   ret i1 false
+}
+
+; Pure no_std decimal double parser (supports optional '-', integer part, optional '.frac').
+define internal i1 @parse_f64(ptr %s, i64 %len, ptr %out) {
+entry:
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %ret.false, label %chk.sign
+
+chk.sign:
+  %c0 = load i8, ptr %s, align 1
+  %is_neg = icmp eq i8 %c0, 45
+  %i0 = select i1 %is_neg, i64 1, i64 0
+  %only_sign = icmp uge i64 %i0, %len
+  br i1 %only_sign, label %ret.false, label %int.loop
+
+int.loop:
+  %i = phi i64 [ %i0, %chk.sign ], [ %i.next, %int.step ]
+  %acc = phi double [ 0.0, %chk.sign ], [ %acc.next, %int.step ]
+  %has_dig = phi i1 [ false, %chk.sign ], [ true, %int.step ]
+  %more = icmp ult i64 %i, %len
+  br i1 %more, label %int.chk, label %finish
+
+int.chk:
+  %p = getelementptr inbounds i8, ptr %s, i64 %i
+  %c = load i8, ptr %p, align 1
+  %is_dot = icmp eq i8 %c, 46 ; '.'
+  br i1 %is_dot, label %frac.init, label %int.dig
+
+int.dig:
+  %d1 = icmp uge i8 %c, 48
+  %d2 = icmp ule i8 %c, 57
+  %is_d = and i1 %d1, %d2
+  br i1 %is_d, label %int.step, label %ret.false
+
+int.step:
+  %dv = sub i8 %c, 48
+  %dvi = zext i8 %dv to i32
+  %dvf = sitofp i32 %dvi to double
+  %a10 = fmul double %acc, 10.0
+  %acc.next = fadd double %a10, %dvf
+  %i.next = add i64 %i, 1
+  br label %int.loop
+
+frac.init:
+  %fi0 = add i64 %i, 1
+  br label %frac.loop
+
+frac.loop:
+  %fi = phi i64 [ %fi0, %frac.init ], [ %fi.next, %frac.step ]
+  %facc = phi double [ %acc, %frac.init ], [ %facc.next, %frac.step ]
+  %scale = phi double [ 0.1, %frac.init ], [ %scale.next, %frac.step ]
+  %fhas = phi i1 [ %has_dig, %frac.init ], [ true, %frac.step ]
+  %fmore = icmp ult i64 %fi, %len
+  br i1 %fmore, label %frac.chk, label %finish
+
+frac.chk:
+  %fp = getelementptr inbounds i8, ptr %s, i64 %fi
+  %fc = load i8, ptr %fp, align 1
+  %fd1 = icmp uge i8 %fc, 48
+  %fd2 = icmp ule i8 %fc, 57
+  %fis_d = and i1 %fd1, %fd2
+  br i1 %fis_d, label %frac.step, label %ret.false
+
+frac.step:
+  %fdv = sub i8 %fc, 48
+  %fdvi = zext i8 %fdv to i32
+  %fdvf = sitofp i32 %fdvi to double
+  %fadd_v = fmul double %fdvf, %scale
+  %facc.next = fadd double %facc, %fadd_v
+  %scale.next = fmul double %scale, 0.1
+  %fi.next = add i64 %fi, 1
+  br label %frac.loop
+
+finish:
+  %val0 = phi double [ %acc, %int.loop ], [ %facc, %frac.loop ]
+  %ok_d = phi i1 [ %has_dig, %int.loop ], [ %fhas, %frac.loop ]
+  br i1 %ok_d, label %emit, label %ret.false
+
+emit:
+  %nval = fneg double %val0
+  %val = select i1 %is_neg, double %nval, double %val0
+  store double %val, ptr %out, align 8
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Pure no_std double formatter (up to 4 decimal places, strips trailing zeros).
+define internal i64 @fmt_f64(double %v, ptr %buf) {
+entry:
+  %is_neg = fcmp olt double %v, 0.0
+  %neg_v = fneg double %v
+  %abs_v = select i1 %is_neg, double %neg_v, double %v
+  %scaled = fmul double %abs_v, 10000.0
+  %rounded = fadd double %scaled, 0.5
+  %tot = fptosi double %rounded to i64
+  %ipart = sdiv i64 %tot, 10000
+  %fpart = srem i64 %tot, 10000
+  br i1 %is_neg, label %w.sign, label %w.int
+
+w.sign:
+  store i8 45, ptr %buf, align 1
+  br label %w.int
+
+w.int:
+  %off0 = phi i64 [ 0, %entry ], [ 1, %w.sign ]
+  %p_int = getelementptr inbounds i8, ptr %buf, i64 %off0
+  %ilen = call i64 @fmt_i64(i64 %ipart, ptr %p_int)
+  %off1 = add i64 %off0, %ilen
+  %no_frac = icmp eq i64 %fpart, 0
+  br i1 %no_frac, label %ret.int, label %w.dot
+
+ret.int:
+  ret i64 %off1
+
+w.dot:
+  %p_dot = getelementptr inbounds i8, ptr %buf, i64 %off1
+  store i8 46, ptr %p_dot, align 1
+  %off2 = add i64 %off1, 1
+  %d0 = sdiv i64 %fpart, 1000
+  %r0 = srem i64 %fpart, 1000
+  %d1 = sdiv i64 %r0, 100
+  %r1 = srem i64 %r0, 100
+  %d2 = sdiv i64 %r1, 10
+  %d3 = srem i64 %r1, 10
+  %c0 = add i64 %d0, 48
+  %c1 = add i64 %d1, 48
+  %c2 = add i64 %d2, 48
+  %c3 = add i64 %d3, 48
+  %b0 = trunc i64 %c0 to i8
+  %b1 = trunc i64 %c1 to i8
+  %b2 = trunc i64 %c2 to i8
+  %b3 = trunc i64 %c3 to i8
+  %p0 = getelementptr inbounds i8, ptr %buf, i64 %off2
+  %o2_1 = add i64 %off2, 1
+  %p1 = getelementptr inbounds i8, ptr %buf, i64 %o2_1
+  %o2_2 = add i64 %off2, 2
+  %p2 = getelementptr inbounds i8, ptr %buf, i64 %o2_2
+  %o2_3 = add i64 %off2, 3
+  %p3 = getelementptr inbounds i8, ptr %buf, i64 %o2_3
+  store i8 %b0, ptr %p0, align 1
+  store i8 %b1, ptr %p1, align 1
+  store i8 %b2, ptr %p2, align 1
+  store i8 %b3, ptr %p3, align 1
+  %end0 = add i64 %off2, 4
+  br label %trim.loop
+
+trim.loop:
+  %end = phi i64 [ %end0, %w.dot ], [ %end.m1, %trim.step ]
+  %can_trim = icmp ugt i64 %end, %off2
+  br i1 %can_trim, label %trim.chk, label %ret.frac
+
+trim.chk:
+  %end.m1 = sub i64 %end, 1
+  %pl = getelementptr inbounds i8, ptr %buf, i64 %end.m1
+  %cl = load i8, ptr %pl, align 1
+  %is_z = icmp eq i8 %cl, 48
+  br i1 %is_z, label %trim.step, label %ret.frac
+
+trim.step:
+  br label %trim.loop
+
+ret.frac:
+  ret i64 %end
 }

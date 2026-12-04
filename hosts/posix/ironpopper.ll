@@ -18,9 +18,9 @@
   i32, ; 3: noisy
   i32, ; 4: enable_recursion
   i32, ; 5: enable_pi
-  i32, ; 6: verbosity
+  i32, ; 6: max_literals
   i32, ; 7: timeout_steps
-  i32, ; 8: max_clauses
+  i32, ; 8: verbosity
   i32  ; 9: flags (bit0=joiner, bit1=all_opt)
 }
 
@@ -73,6 +73,7 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 @s_mv       = private unnamed_addr constant [11 x i8] c"--max-vars\00"
 @s_mb       = private unnamed_addr constant [11 x i8] c"--max-body\00"
 @s_mr       = private unnamed_addr constant [12 x i8] c"--max-rules\00"
+@s_ml       = private unnamed_addr constant [15 x i8] c"--max-literals\00"
 @s_tsteps   = private unnamed_addr constant [16 x i8] c"--timeout-steps\00"
 @s_amb      = private unnamed_addr constant [11 x i8] c"--arena-mb\00"
 @s_agb      = private unnamed_addr constant [11 x i8] c"--arena-gb\00"
@@ -304,12 +305,23 @@ opt.mb:
 chk.mr:
   %c_mr = call i32 @strcmp(ptr %arg, ptr @s_mr)
   %is_mr = icmp eq i32 %c_mr, 0
-  br i1 %is_mr, label %opt.mr, label %chk.tsteps
+  br i1 %is_mr, label %opt.mr, label %chk.ml
 
 opt.mr:
   %v_mr = call i32 @atoi(ptr %narg)
   %p_mr = getelementptr inbounds %IpSettings, ptr %set, i32 0, i32 2
   store i32 %v_mr, ptr %p_mr, align 4
+  br label %arg.step
+
+chk.ml:
+  %c_ml = call i32 @strcmp(ptr %arg, ptr @s_ml)
+  %is_ml = icmp eq i32 %c_ml, 0
+  br i1 %is_ml, label %opt.ml, label %chk.tsteps
+
+opt.ml:
+  %v_ml = call i32 @atoi(ptr %narg)
+  %p_ml = getelementptr inbounds %IpSettings, ptr %set, i32 0, i32 6
+  store i32 %v_ml, ptr %p_ml, align 4
   br label %arg.step
 
 chk.tsteps:
@@ -364,11 +376,11 @@ opt.dir:
   br label %arg.step
 
 arg.step:
-  %i.next = phi i32 [ %i1, %opt.noisy ], [ %i1, %opt.rec ], [ %i1, %opt.pi ], [ %i1, %opt.joiner ], [ %i1, %opt.allopt ], [ %i1, %opt.stats ], [ %i2, %opt.mv ], [ %i2, %opt.mb ], [ %i2, %opt.mr ], [ %i2, %opt.tsteps ], [ %i2, %opt.amb ], [ %i2, %opt.agb ], [ %i2, %opt.darena ], [ %i1, %chk.pos.dir ], [ %i1, %opt.dir ]
-  %arena_cap.next = phi i64 [ %arena_cap, %opt.noisy ], [ %arena_cap, %opt.rec ], [ %arena_cap, %opt.pi ], [ %arena_cap, %opt.joiner ], [ %arena_cap, %opt.allopt ], [ %arena_cap, %opt.stats ], [ %arena_cap, %opt.mv ], [ %arena_cap, %opt.mb ], [ %arena_cap, %opt.mr ], [ %arena_cap, %opt.tsteps ], [ %cap_mb, %opt.amb ], [ %cap_gb, %opt.agb ], [ %arena_cap, %opt.darena ], [ %arena_cap, %chk.pos.dir ], [ %arena_cap, %opt.dir ]
-  %disk_path.next = phi ptr [ %disk_path, %opt.noisy ], [ %disk_path, %opt.rec ], [ %disk_path, %opt.pi ], [ %disk_path, %opt.joiner ], [ %disk_path, %opt.allopt ], [ %disk_path, %opt.stats ], [ %disk_path, %opt.mv ], [ %disk_path, %opt.mb ], [ %disk_path, %opt.mr ], [ %disk_path, %opt.tsteps ], [ %disk_path, %opt.amb ], [ %dp_gb, %opt.agb ], [ %narg, %opt.darena ], [ %disk_path, %chk.pos.dir ], [ %disk_path, %opt.dir ]
-  %show_stats.next = phi i1 [ %show_stats, %opt.noisy ], [ %show_stats, %opt.rec ], [ %show_stats, %opt.pi ], [ %show_stats, %opt.joiner ], [ %show_stats, %opt.allopt ], [ true, %opt.stats ], [ %show_stats, %opt.mv ], [ %show_stats, %opt.mb ], [ %show_stats, %opt.mr ], [ %show_stats, %opt.tsteps ], [ %show_stats, %opt.amb ], [ %show_stats, %opt.agb ], [ %show_stats, %opt.darena ], [ %show_stats, %chk.pos.dir ], [ %show_stats, %opt.dir ]
-  %dir.next = phi ptr [ %dir, %opt.noisy ], [ %dir, %opt.rec ], [ %dir, %opt.pi ], [ %dir, %opt.joiner ], [ %dir, %opt.allopt ], [ %dir, %opt.stats ], [ %dir, %opt.mv ], [ %dir, %opt.mb ], [ %dir, %opt.mr ], [ %dir, %opt.tsteps ], [ %dir, %opt.amb ], [ %dir, %opt.agb ], [ %dir, %opt.darena ], [ %dir, %chk.pos.dir ], [ %arg, %opt.dir ]
+  %i.next = phi i32 [ %i1, %opt.noisy ], [ %i1, %opt.rec ], [ %i1, %opt.pi ], [ %i1, %opt.joiner ], [ %i1, %opt.allopt ], [ %i1, %opt.stats ], [ %i2, %opt.mv ], [ %i2, %opt.mb ], [ %i2, %opt.mr ], [ %i2, %opt.ml ], [ %i2, %opt.tsteps ], [ %i2, %opt.amb ], [ %i2, %opt.agb ], [ %i2, %opt.darena ], [ %i1, %chk.pos.dir ], [ %i1, %opt.dir ]
+  %arena_cap.next = phi i64 [ %arena_cap, %opt.noisy ], [ %arena_cap, %opt.rec ], [ %arena_cap, %opt.pi ], [ %arena_cap, %opt.joiner ], [ %arena_cap, %opt.allopt ], [ %arena_cap, %opt.stats ], [ %arena_cap, %opt.mv ], [ %arena_cap, %opt.mb ], [ %arena_cap, %opt.mr ], [ %arena_cap, %opt.ml ], [ %arena_cap, %opt.tsteps ], [ %cap_mb, %opt.amb ], [ %cap_gb, %opt.agb ], [ %arena_cap, %opt.darena ], [ %arena_cap, %chk.pos.dir ], [ %arena_cap, %opt.dir ]
+  %disk_path.next = phi ptr [ %disk_path, %opt.noisy ], [ %disk_path, %opt.rec ], [ %disk_path, %opt.pi ], [ %disk_path, %opt.joiner ], [ %disk_path, %opt.allopt ], [ %disk_path, %opt.stats ], [ %disk_path, %opt.mv ], [ %disk_path, %opt.mb ], [ %disk_path, %opt.mr ], [ %disk_path, %opt.ml ], [ %disk_path, %opt.tsteps ], [ %disk_path, %opt.amb ], [ %dp_gb, %opt.agb ], [ %narg, %opt.darena ], [ %disk_path, %chk.pos.dir ], [ %disk_path, %opt.dir ]
+  %show_stats.next = phi i1 [ %show_stats, %opt.noisy ], [ %show_stats, %opt.rec ], [ %show_stats, %opt.pi ], [ %show_stats, %opt.joiner ], [ %show_stats, %opt.allopt ], [ true, %opt.stats ], [ %show_stats, %opt.mv ], [ %show_stats, %opt.mb ], [ %show_stats, %opt.mr ], [ %show_stats, %opt.ml ], [ %show_stats, %opt.tsteps ], [ %show_stats, %opt.amb ], [ %show_stats, %opt.agb ], [ %show_stats, %opt.darena ], [ %show_stats, %chk.pos.dir ], [ %show_stats, %opt.dir ]
+  %dir.next = phi ptr [ %dir, %opt.noisy ], [ %dir, %opt.rec ], [ %dir, %opt.pi ], [ %dir, %opt.joiner ], [ %dir, %opt.allopt ], [ %dir, %opt.stats ], [ %dir, %opt.mv ], [ %dir, %opt.mb ], [ %dir, %opt.mr ], [ %dir, %opt.ml ], [ %dir, %opt.tsteps ], [ %dir, %opt.amb ], [ %dir, %opt.agb ], [ %dir, %opt.darena ], [ %dir, %chk.pos.dir ], [ %arg, %opt.dir ]
   br label %arg.loop
 
 show.usage.ok:

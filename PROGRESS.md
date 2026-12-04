@@ -410,3 +410,8 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Expanded `tests/unit/test_all.ll` from 10 to **16 end-to-end LLVM IR tests**, adding `non_datalog`, `all_opt` + `max_literals(1)`, `prolog_bk` (`\+` NAF, `!` red cut, `=`, `is +`), `asp` (`:- body_literal(_,p,_,_).`), `magic` (`magic_value(has,1).`), and `pi2` (multi-level `inv1`+`inv2` greatgrandparent Size 10).
 - Updated `README.md` with the advanced Popper/Prolog/ASP capabilities section.
 - Verified `make clean && make all test`: all 14 `no_std` core `.ll` modules (`opt -passes=verify`), zero-import `wasm32` (`91,396 B`), 100% LLVM IR CLI, MLIR GPU SPIR-V / NVPTX `sm_80` / AMDGPU `gfx1100`, `test_gpu.mlir`, and all 16 tests in `test_all.ll` PASS. Confirmed `git ls-files` contains exclusively `.ll`, `.mlir`, `Makefile`, `.gitignore`, and `.md` files.
+
+### 2026-12-04 — Task 43: CLI `--max-literals` & Pure `no_std` IEEE-754 Float Arithmetic/Comparisons in BK Rules
+- Added `--max-literals N` flag to `hosts/posix/ironpopper.ll` (wired to `%IpSettings` field 6).
+- Implemented pure `no_std` `@parse_f64` and `@fmt_f64` in `src/tester/builtins.ll`, adding decimal floating-point fallback to `<`, `>`, `=<`, `>=`, `gt`, `geq`, `lt`, `leq` and `is` (`+`, `-`, `*`, `/`).
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 93,362 B, 100% LLVM IR CLI, 16/16 tests).
