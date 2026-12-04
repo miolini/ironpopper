@@ -988,7 +988,7 @@ entry:
 ; Public: Test %prog against all positive and negative examples in %kb.
 ; If %stop_on_neg is true, early-exits on first fp and skips negs if tp == 0.
 ; If %require_all_pos is true, early-exits on the first uncovered positive example!
-define void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 %require_all_pos) {
+define void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 %require_all_pos, i1 %noisy_prune) {
 entry:
   %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
   %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
@@ -1086,10 +1086,17 @@ pos.step:
   %pi.next = add i32 %pi, 1
   br label %pos.loop
 
-; Test negative examples (skip completely if stop_on_neg && tp == 0!)
+; Test negative examples:
+; - Skip completely if (stop_on_neg && tp == 0) OR (noisy_prune && tp <= prog_size)!
 neg.loop.init:
+  %p_sz0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 2
+  %psz0 = load i32, ptr %p_sz0, align 4
   %tp_is_zero = icmp eq i32 %tp, 0
-  %skip_negs = and i1 %stop_on_neg, %tp_is_zero
+  %skip_nl = and i1 %stop_on_neg, %tp_is_zero
+  %tp_le_sz = icmp sle i32 %tp, %psz0
+  %skip_ny = and i1 %noisy_prune, %tp_le_sz
+  %skip_negs = or i1 %skip_nl, %skip_ny
+  %ny_fp_lim = sub i32 %tp, %psz0
   br i1 %skip_negs, label %finish.skip, label %neg.loop
 
 finish.skip:
@@ -1117,7 +1124,10 @@ neg.setbit:
   br label %neg.chk.stop
 
 neg.chk.stop:
-  br i1 %stop_on_neg, label %finish.early, label %neg.step
+  %ny_hit_lim = icmp sge i32 %fp1, %ny_fp_lim
+  %ny_early = and i1 %noisy_prune, %ny_hit_lim
+  %do_early = or i1 %stop_on_neg, %ny_early
+  br i1 %do_early, label %finish.early, label %neg.step
 
 neg.miss:
   br label %neg.step
@@ -1160,7 +1170,7 @@ finish:
 ; Public wrapper preserving 4-arg ABI.
 define void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg) {
 entry:
-  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 false)
+  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg, i1 false, i1 false)
   ret void
 }
 

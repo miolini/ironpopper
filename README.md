@@ -146,7 +146,7 @@ Run via `python3 benchmarks/bench.py --timeout 45`:
 
 | Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper CPU `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
 | :--- | :--- | :--- | :--- | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.07 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 6,340 ms / 186.7 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.7 MB / 0.06 MB | TP:5/5 FP:0 Sz:7 / 140 ms / 48.5 MB | **>600x CPU / 107.7x RAM** |
 | `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 850 ms / 127.7 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.8 MB / 0.18 MB | TP:3/3 FP:0 Sz:6 / 100 ms / 49.1 MB | **>80x CPU / 70.4x RAM** |
 | `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 860 ms / 127.7 MB | TP:8/8 FP:0 Sz:9 / 20 ms / 1.9 MB / 0.28 MB | TP:8/8 FP:0 Sz:9 / 160 ms / 52.6 MB | **43.0x CPU / 67.5x RAM** |
 | `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 2,310 ms / 199.1 MB | TP:1000/1000 FP:0 Sz:6 / 490 ms / 7.7 MB / 3.84 MB | TP:1000/1000 FP:0 Sz:6 / 840 ms / 62.5 MB | **4.7x CPU / 25.8x RAM** |
@@ -155,7 +155,7 @@ Run via `python3 benchmarks/bench.py --timeout 45`:
 | `synthesis-finddupl` (Joint Rec) | TP:10/10 FP:0 Sz:7 / 19,560 ms / 668.1 MB | TP:10/10 FP:0 Sz:7 / 620 ms / 2.0 MB / 0.29 MB | TP:10/10 FP:0 Sz:7 / 750 ms / 51.7 MB | **31.5x CPU / 328.9x RAM** |
 | `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 940 ms / 156.6 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.16 MB | TP:6/6 FP:0 Sz:7 / 110 ms / 53.6 MB | **>90x CPU / 84.2x RAM** |
 | `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,280 ms / 151.1 MB | TP:1/1 FP:0 Sz:6 / 440 ms / 1.9 MB / 0.23 MB | TP:1/1 FP:0 Sz:6 / 690 ms / 52.3 MB | **2.9x CPU / 79.2x RAM** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 2.3 MB / 1.07 MB | TP:460/530 FP:258 Sz:8 / 3,060 ms / 53.5 MB | **>21x CPU** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 1,300 ms / 2.3 MB / 1.07 MB | TP:460/530 FP:258 Sz:8 / 2,010 ms / 53.5 MB | **>34x CPU** |
 
 ### 2. Original Popper 5.0.0 vs IronPopper Metal GPU (`Apple M2 Pro`)
 
@@ -163,7 +163,7 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 
 | Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Metal GPU (Score / Time / Peak RSS) | Speedup vs Popper | RAM Reduction vs Popper |
 | :--- | :--- | :--- | :---: | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,470 ms / 156.5 MB | TP:5/5 FP:0 Sz:7 / 20 ms / 17.7 MB | **173.5x** | **8.8x** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,470 ms / 156.5 MB | TP:5/5 FP:0 Sz:7 / 10 ms / 8.1 MB | **347.0x** | **19.3x** |
 | `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 920 ms / 114.6 MB | TP:3/3 FP:0 Sz:6 / 30 ms / 18.0 MB | **30.7x** | **6.4x** |
 | `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 870 ms / 143.9 MB | TP:8/8 FP:0 Sz:9 / 50 ms / 18.1 MB | **17.4x** | **8.0x** |
 | `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 2,330 ms / 204.1 MB | TP:1000/1000 FP:0 Sz:6 / 520 ms / 23.6 MB | **4.5x** | **8.6x** |
@@ -172,7 +172,7 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 | `synthesis-finddupl` (Joint Rec) | TP:10/10 FP:0 Sz:7 / 13,250 ms / 533.3 MB | TP:10/10 FP:0 Sz:7 / 650 ms / 17.8 MB | **20.4x** | **30.0x** |
 | `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 1,040 ms / 125.9 MB | TP:6/6 FP:0 Sz:7 / 30 ms / 18.1 MB | **34.7x** | **7.0x** |
 | `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,250 ms / 116.7 MB | TP:1/1 FP:0 Sz:6 / 460 ms / 18.0 MB | **2.7x** | **6.5x** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 2,100 ms / 18.7 MB | **>21x** | — |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 1,410 ms / 9.1 MB | **>31x** | — |
 
 ### 3. IronPopper CPU (`arm64`) vs IronPopper Metal GPU (`Apple M2 Pro`)
 
@@ -188,7 +188,7 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 
 | Benchmark | IronPopper CPU (Time / Peak RSS) | IronPopper Metal GPU Host (Time / Peak RSS) | Delta (Metal Init Overhead) | Parity |
 | :--- | :---: | :---: | :---: | :---: |
-| `kinship-pi` | **0 ms** / **1.7 MB** | 20 ms / 17.7 MB | +20 ms / +16.0 MB | 100% EXACT |
+| `kinship-pi` | **0 ms** / **1.7 MB** | 10 ms / 8.1 MB | +10 ms / +6.4 MB | 100% EXACT |
 | `kinship-ancestor` | **0 ms** / **1.8 MB** | 30 ms / 18.0 MB | +30 ms / +16.2 MB | 100% EXACT |
 | `iggp-minimal-decay-next-value` | **20 ms** / **1.9 MB** | 50 ms / 18.1 MB | +30 ms / +16.2 MB | 100% EXACT |
 | `iggp-ultimatium-goal` | **480 ms** / **7.6 MB** | 520 ms / 23.6 MB | +40 ms / +16.0 MB | 100% EXACT |
@@ -197,7 +197,7 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 | `synthesis-finddupl` | **630 ms** / **1.9 MB** | 650 ms / 17.8 MB | +20 ms / +15.9 MB | 100% EXACT |
 | `synthesis-length` | **0 ms** / **1.8 MB** | 30 ms / 18.1 MB | +30 ms / +16.3 MB | 100% EXACT |
 | `robots-linear` | **410 ms** / **1.9 MB** | 460 ms / 18.0 MB | +50 ms / +16.1 MB | 100% EXACT |
-| `noisy-alzheimer_acetyl` | **2,030 ms** / **2.5 MB** | 2,100 ms / 18.7 MB | +70 ms / +16.2 MB | 100% EXACT |
+| `noisy-alzheimer_acetyl` | **1,300 ms** / **2.3 MB** | 1,410 ms / 9.1 MB | +110 ms / +6.8 MB | 100% EXACT |
 
 ## Usage
 

@@ -417,10 +417,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        id<MTLLibrary> lib = load_metal_library(device, metal_path);
-        if (!lib) return 1;
-
         if (bench_kernels) {
+            id<MTLLibrary> lib = load_metal_library(device, metal_path);
+            if (!lib) return 1;
             return run_kernel_benchmarks(device, lib);
         }
 

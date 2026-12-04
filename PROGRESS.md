@@ -249,3 +249,12 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - Vectorized all 3 Metal kernels in `src/gpu/build_gpu.py` (`ulong4` 256-bit loads in `bitset_score`, `ulong4`/`int4` 4x unrolled loads in `nogood_filter`, `int2` fast path in `batch_eval_facts`), reduced default Metal shared arena from 32 MB to 8 MB, and switched `hosts/gpu/metal_runner.m` to hardware GPU timestamps (`GPUEndTime - GPUStartTime`).
   - Apple M2 Pro Metal GPU hardware kernel times (`100% EXACT` parity): `ip_gpu_bitset_score_batch` **0.15 ms (37.6x)**, `ip_gpu_nogood_filter_batch` **0.46 ms (494.8x)**, `ip_gpu_batch_eval_facts` **0.25 ms (767.3x, 4B lookups/sec)**.
 - Verified all 14 `no_std` LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` (`66,408 bytes`), all 10 core unit tests + `test_gpu_mlir` PASS.
+
+### 2026-12-03 — Task 25: Round 3 Optimizations — Noisy Early-Exit, Deferred MDL Combiner, Compact KB Interners & Lazy Metal Shader Init
+- **CPU & Noisy MDL (`src/loop/loop.ll`, `src/tester/tester.ll`)**:
+  - Deferred `@ip_combiner_solve_noisy` to run once at `loop.done` instead of after every added rule inside the LFF loop.
+  - Added `i1 %noisy_prune` to `@ip_tester_test_prog_ex`: skips all negative examples when `tp <= prog_size` and early-exits `neg.loop` once `fp >= tp - prog_size` (100% exact parity). Cut `noisy-alzheimer_acetyl` from **2,100 ms -> 1,300 ms (1.6x faster)**.
+- **Arena & Host RAM (`src/kb/kb.ll`, `hosts/gpu/metal_runner.m`)**:
+  - Reduced initial KB interner capacities (`sym`: 1024 -> 128, `pred`: 128 -> 32, `type`: 64 -> 16, all auto-growing 2x): `test_parser_kb` dropped to **8.9 KB** and `kinship-pi` arena dropped to **60.1 KB** (fitting inside 64 KB SRAM).
+  - Made Metal shader library compilation lazy in `hosts/gpu/metal_runner.m`, cutting `ironpopper-metal` Peak RSS by **2.2x** (`17.7 MB -> 8.1 MB` on `kinship-pi`, `18.7 MB -> 9.1 MB` on `noisy-alzheimer_acetyl`) and startup overhead in half (`20 ms -> 10 ms`).
+- Verified all 14 `no_std` LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` (`66,498 bytes`), all 10 core unit tests + `test_gpu_mlir` PASS.

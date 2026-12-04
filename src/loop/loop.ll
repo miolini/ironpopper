@@ -89,7 +89,7 @@ declare i32  @ip_parse_bias(ptr, ptr, i64)
 declare i32  @ip_parse_bk(ptr, ptr, i64)
 declare i32  @ip_parse_exs(ptr, ptr, i64)
 declare void @ip_tester_test_prog(ptr, ptr, ptr, i1)
-declare void @ip_tester_test_prog_ex(ptr, ptr, ptr, i1, i1)
+declare void @ip_tester_test_prog_ex(ptr, ptr, ptr, i1, i1, i1)
 declare i32  @ip_bkcons_infer(ptr, ptr)
 declare i32  @ip_prune_init(ptr, ptr, i32)
 declare i32  @ip_prune_add_nogood(ptr, ptr)
@@ -652,7 +652,7 @@ test.single:
   %only_single_beats = icmp sge i32 %rsize_p2, %best_sz_chk
   %req_all_p1 = and i1 %stop_neg, %has_complete
   %req_all_pos = and i1 %req_all_p1, %only_single_beats
-  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %tres, i1 %stop_neg, i1 %req_all_pos)
+  call void @ip_tester_test_prog_ex(ptr %kb, ptr %prog, ptr %tres, i1 %stop_neg, i1 %req_all_pos, i1 %noisy)
   br label %after.test
 
 test.rec:
@@ -870,11 +870,6 @@ ny.check.gain:
 
 ny.comb:
   %added_ny = call i32 @ip_combiner_add_rule(ptr %comb, ptr %cand_cl, i32 %rsize, i32 %tp, i32 %fp, i32 %is_rec_i, ptr %tmp_pbs, ptr %tmp_nbs, i1 true)
-  %did_add_ny = icmp sgt i32 %added_ny, 0
-  br i1 %did_add_ny, label %ny.solve, label %lff.next.keep
-
-ny.solve:
-  %mdl_now = call i32 @ip_combiner_solve_noisy(ptr %comb, i32 %max_rules)
   br label %lff.next.keep
 
 lff.next.upd:
@@ -893,6 +888,14 @@ lff.next:
 loop.done:
   %final_progs = phi i32 [ %total_progs, %lff.loop ], [ %total_progs, %rec.tighten ], [ %total_progs, %mid.rec.probe ], [ %total_progs, %do.opt.stop ], [ %total_progs, %gen.next ], [ %total_progs.next, %loop.done.comp ]
 
+  ; In noisy mode, run the exact MDL combiner ONCE here instead of after every candidate rule!
+  br i1 %noisy, label %done.solve.noisy, label %done.extract
+
+done.solve.noisy:
+  %mdl_fin = call i32 @ip_combiner_solve_noisy(ptr %comb, i32 %max_rules)
+  br label %done.extract
+
+done.extract:
   ; Extract best rules from combiner into %best_clauses[64]
   %best_clauses = alloca [64 x %IpClause], align 8
   %f_bnr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 11
@@ -904,8 +907,8 @@ loop.done:
   br label %ext.loop
 
 ext.loop:
-  %ei = phi i32 [ 0, %loop.done ], [ %ei.next, %ext.step ]
-  %tot_sz = phi i32 [ 0, %loop.done ], [ %tot_sz.next, %ext.step ]
+  %ei = phi i32 [ 0, %done.extract ], [ %ei.next, %ext.step ]
+  %tot_sz = phi i32 [ 0, %done.extract ], [ %tot_sz.next, %ext.step ]
   %emore = icmp slt i32 %ei, %bnr
   br i1 %emore, label %ext.body, label %ext.done
 

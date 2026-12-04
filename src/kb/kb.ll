@@ -139,7 +139,7 @@ init:
   store ptr %arena, ptr %p_arena, align 8
 
   %p_sym = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
-  %rc1 = call i32 @ip_interner_init(ptr %p_sym, ptr %arena, i32 1024)
+  %rc1 = call i32 @ip_interner_init(ptr %p_sym, ptr %arena, i32 128)
   %ok1 = icmp eq i32 %rc1, 0
   br i1 %ok1, label %init.pred, label %ret.rc1
 
@@ -148,7 +148,7 @@ ret.rc1:
 
 init.pred:
   %p_pred = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 2
-  %rc2 = call i32 @ip_interner_init(ptr %p_pred, ptr %arena, i32 128)
+  %rc2 = call i32 @ip_interner_init(ptr %p_pred, ptr %arena, i32 32)
   %ok2 = icmp eq i32 %rc2, 0
   br i1 %ok2, label %init.type, label %ret.rc2
 
@@ -157,7 +157,7 @@ ret.rc2:
 
 init.type:
   %p_type = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 3
-  %rc3 = call i32 @ip_interner_init(ptr %p_type, ptr %arena, i32 64)
+  %rc3 = call i32 @ip_interner_init(ptr %p_type, ptr %arena, i32 16)
   %ok3 = icmp eq i32 %rc3, 0
   br i1 %ok3, label %alloc.preds, label %ret.rc3
 
