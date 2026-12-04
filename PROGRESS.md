@@ -425,3 +425,8 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added `float_findall` end-to-end test to `tests/unit/test_all.ll` (now **17/17 LLVM IR tests**), verifying `findall(Y, edge(X,Y), L)` and IEEE-754 float `is` multiplication + `>` comparison (`TP:2, FP:0, Size:4`).
 - Updated `docs/abi.md` (`%IpSettings.flags` & `max_literals`) and `README.md`.
 - Verified `make clean && make all test` + 5-target CPU/WASM/embedded cross-compilation (`arm64`, `x86_64`, zero-import `wasm32` 96,426 B, `riscv32`, `thumbv7em`) + 3-target MLIR GPU (`SPIR-V`, `NVPTX sm_80`, `AMDGPU gfx1100`) all PASS.
+
+### 2026-12-04 — Task 46: BSD-2-Clause License, Polished README with Badges & GitHub Publish (`miolini/ironpopper`)
+- Added BSD-2-Clause `LICENSE` (Copyright 2026 miolini).
+- Redesigned `README.md` with shields.io badges, jump navigation, highlights, architecture diagram, quick start, 51/51 parity & advanced features tables, 8-target footprint, benchmarks, repository layout, and license section.
+- Created public GitHub repository `miolini/ironpopper` via `gh` and pushed `main`.
