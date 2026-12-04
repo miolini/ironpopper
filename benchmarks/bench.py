@@ -87,15 +87,19 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--popper-dir", default="/tmp/popper-ref")
     ap.add_argument("--ironpopper-bin", default="./build/ironpopper")
+    ap.add_argument("--metal-bin", default="./build/ironpopper-metal")
     ap.add_argument("--wasm-runner", default="hosts/wasm/run_wasm.mjs")
+    ap.add_argument("--metal", action="store_true", help="Benchmark Apple Metal GPU runner instead of WASM")
     ap.add_argument("--timeout", type=int, default=60)
     args = ap.parse_args()
 
     repo_root = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
     ip_bin = os.path.abspath(os.path.join(repo_root, args.ironpopper_bin))
+    metal_bin = os.path.abspath(os.path.join(repo_root, args.metal_bin))
     wasm_js = os.path.abspath(os.path.join(repo_root, args.wasm_runner))
 
-    print(f"| Benchmark | Original Popper (Score / CPU / Peak RSS) | IronPopper Native (Score / CPU / Peak RSS / Arena) | IronPopper WASM (Score / CPU / Peak RSS) | CPU Speedup | RAM Reduction |")
+    third_col = "IronPopper Metal GPU (Score / CPU / Peak RSS)" if args.metal else "IronPopper WASM (Score / CPU / Peak RSS)"
+    print(f"| Benchmark | Original Popper (Score / CPU / Peak RSS) | IronPopper CPU (Score / CPU / Peak RSS / Arena) | {third_col} | CPU Speedup | RAM Reduction |")
     print(f"| :--- | :--- | :--- | :--- | :---: | :---: |")
 
     for name, noisy, extra_args in BENCHMARKS:
@@ -113,14 +117,17 @@ def main():
             ip_cmd.append("--noisy")
         ip_cmd.append(ex_dir)
 
-        wasm_cmd = ["node", wasm_js] + extra_args
+        if args.metal:
+            third_cmd = [metal_bin, "--stats"] + extra_args
+        else:
+            third_cmd = ["node", wasm_js] + extra_args
         if noisy:
-            wasm_cmd.append("--noisy")
-        wasm_cmd.append(ex_dir)
+            third_cmd.append("--noisy")
+        third_cmd.append(ex_dir)
 
         r_pop = run_timed(pop_cmd, cwd=args.popper_dir, timeout=args.timeout)
         r_ip = run_timed(ip_cmd, cwd=repo_root, timeout=args.timeout)
-        r_wasm = run_timed(wasm_cmd, cwd=repo_root, timeout=args.timeout)
+        r_third = run_timed(third_cmd, cwd=repo_root, timeout=args.timeout)
 
         cpu_spd = f"{r_pop['cpu_ms'] / max(r_ip['cpu_ms'], 0.1):.1f}x" if r_pop["cpu_ms"] > 0 else "-"
         ram_red = f"{r_pop['rss_mb'] / max(r_ip['rss_mb'], 0.01):.1f}x" if r_pop["rss_mb"] > 0 else "-"
@@ -130,7 +137,7 @@ def main():
             f"| `{name}` "
             f"| {fmt_score(r_pop)} / {r_pop['cpu_ms']:.0f} ms / {r_pop['rss_mb']:.1f} MB "
             f"| {fmt_score(r_ip)} / {r_ip['cpu_ms']:.0f} ms / {r_ip['rss_mb']:.1f} MB / {arena_str} "
-            f"| {fmt_score(r_wasm)} / {r_wasm['cpu_ms']:.0f} ms / {r_wasm['rss_mb']:.1f} MB "
+            f"| {fmt_score(r_third)} / {r_third['cpu_ms']:.0f} ms / {r_third['rss_mb']:.1f} MB "
             f"| **{cpu_spd}** | **{ram_red}** |"
         )
         sys.stdout.flush()

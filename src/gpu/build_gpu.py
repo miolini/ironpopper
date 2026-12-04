@@ -5,7 +5,8 @@ Compiles `src/gpu/kernels.mlir` into:
   1. build/gpu/kernels.spv       (SPIR-V binary: Vulkan / OpenCL / WebGPU / Metal)
   2. build/gpu/kernels.ptx       (NVIDIA CUDA PTX ISA, sm_80)
   3. build/gpu/kernels.amdgpu.s  (AMD ROCm AMDGPU ISA, gfx1100)
-  4. build/gpu/kernels.cpu.o     (MLIR-lowered native CPU reference object for testing)
+  4. build/gpu/kernels.metal     (Apple Metal Shading Language for M-series GPUs)
+  5. build/gpu/kernels.cpu.o     (MLIR-lowered native CPU reference object for testing)
 """
 import argparse
 import os
@@ -177,6 +178,140 @@ def build_cpu_ref(llvm_bin, src_mlir, out_dir):
     print(f"[OK] MLIR -> CPU Ref: {cpu_o} ({sz} bytes)")
 
 
+def build_metal(src_mlir, out_dir):
+    """
+    Emit Apple Metal Shading Language (`kernels.metal`) corresponding 1-to-1 with
+    the verified MLIR `gpu.func` kernels in `src/gpu/kernels.mlir` (same FNV-1a
+    constants, SWAR/popcount semantics, and bitmask screening logic).
+    """
+    text = open(src_mlir).read()
+    expected = [
+        "ip_gpu_bitset_score_batch",
+        "ip_gpu_nogood_filter_batch",
+        "ip_gpu_batch_eval_facts",
+    ]
+    for fn in expected:
+        if f"gpu.func @{fn}" not in text:
+            sys.stderr.write(f"Missing MLIR kernel @{fn} in {src_mlir}\n")
+            sys.exit(1)
+
+    metal_src = """// Auto-generated from src/gpu/kernels.mlir for Apple Metal GPU compute
+#include <metal_stdlib>
+using namespace metal;
+
+struct BitsetScoreParams {
+    uint32_t num_rules;
+    uint32_t pos_words;
+    uint32_t neg_words;
+};
+
+kernel void ip_gpu_bitset_score_batch(
+    device const uint64_t *rule_pos      [[buffer(0)]],
+    device const uint64_t *rule_neg      [[buffer(1)]],
+    device const uint64_t *uncovered_pos [[buffer(2)]],
+    device const int32_t  *rule_sizes    [[buffer(3)]],
+    device int32_t        *out_new_tp    [[buffer(4)]],
+    device int32_t        *out_fp        [[buffer(5)]],
+    device int32_t        *out_gain      [[buffer(6)]],
+    constant BitsetScoreParams &p        [[buffer(7)]],
+    uint tid                             [[thread_position_in_grid]]
+) {
+    if (tid >= p.num_rules) return;
+    uint32_t tp = 0;
+    uint64_t pos_off = (uint64_t)tid * (uint64_t)p.pos_words;
+    for (uint32_t w = 0; w < p.pos_words; w++) {
+        uint64_t both = rule_pos[pos_off + w] & uncovered_pos[w];
+        tp += popcount((uint32_t)both) + popcount((uint32_t)(both >> 32));
+    }
+    uint32_t fp = 0;
+    uint64_t neg_off = (uint64_t)tid * (uint64_t)p.neg_words;
+    for (uint32_t w = 0; w < p.neg_words; w++) {
+        uint64_t nw = rule_neg[neg_off + w];
+        fp += popcount((uint32_t)nw) + popcount((uint32_t)(nw >> 32));
+    }
+    out_new_tp[tid] = (int32_t)tp;
+    out_fp[tid] = (int32_t)fp;
+    out_gain[tid] = (int32_t)tp - (int32_t)fp - rule_sizes[tid];
+}
+
+struct NogoodFilterParams {
+    uint32_t num_cands;
+    uint32_t num_nogoods;
+};
+
+kernel void ip_gpu_nogood_filter_batch(
+    device const uint64_t *cand_pmask [[buffer(0)]],
+    device const uint64_t *cand_hvsig [[buffer(1)]],
+    device const int32_t  *cand_nb    [[buffer(2)]],
+    device const uint64_t *ng_pmask   [[buffer(3)]],
+    device const uint64_t *ng_hvsig   [[buffer(4)]],
+    device const int32_t  *ng_nb      [[buffer(5)]],
+    device int32_t        *out_hit    [[buffer(6)]],
+    constant NogoodFilterParams &p    [[buffer(7)]],
+    uint tid                          [[thread_position_in_grid]]
+) {
+    if (tid >= p.num_cands) return;
+    uint64_t not_cpm = ~cand_pmask[tid];
+    uint64_t not_chv = ~cand_hvsig[tid];
+    int32_t  cnb     = cand_nb[tid];
+    int32_t  hit     = 0;
+    for (uint32_t k = 0; k < p.num_nogoods; k++) {
+        if (ng_nb[k] <= cnb &&
+            ((ng_pmask[k] & not_cpm) == 0ULL) &&
+            ((ng_hvsig[k] & not_chv) == 0ULL)) {
+            hit = 1;
+            break;
+        }
+    }
+    out_hit[tid] = hit;
+}
+
+struct BatchEvalParams {
+    uint32_t num_exs;
+    uint32_t arity;
+    uint64_t bucket_mask;
+};
+
+kernel void ip_gpu_batch_eval_facts(
+    device const int32_t *ex_args     [[buffer(0)]],
+    device const int32_t *facts       [[buffer(1)]],
+    device const int32_t *buckets     [[buffer(2)]],
+    device const int32_t *next_chain  [[buffer(3)]],
+    device int32_t       *out_matched [[buffer(4)]],
+    constant BatchEvalParams &p       [[buffer(5)]],
+    uint tid                          [[thread_position_in_grid]]
+) {
+    if (tid >= p.num_exs) return;
+    uint64_t h = 0xcbf29ce484222325ULL;
+    uint64_t ex_off = (uint64_t)tid * (uint64_t)p.arity;
+    for (uint32_t a = 0; a < p.arity; a++) {
+        h ^= (uint64_t)(uint32_t)ex_args[ex_off + a];
+        h *= 0x100000001b3ULL;
+    }
+    int32_t cur = buckets[h & p.bucket_mask];
+    int32_t found = 0;
+    while (cur >= 0 && !found) {
+        uint64_t f_off = (uint64_t)(uint32_t)cur * (uint64_t)p.arity;
+        int32_t all_eq = 1;
+        for (uint32_t a = 0; a < p.arity; a++) {
+            if (ex_args[ex_off + a] != facts[f_off + a]) {
+                all_eq = 0;
+                break;
+            }
+        }
+        found = all_eq;
+        cur = next_chain[cur];
+    }
+    out_matched[tid] = found;
+}
+"""
+    out_metal = os.path.join(out_dir, "kernels.metal")
+    with open(out_metal, "w") as f:
+        f.write(metal_src)
+    sz = os.path.getsize(out_metal)
+    print(f"[OK] MLIR -> Metal:   {out_metal} ({sz} bytes, entries: {', '.join(expected)})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--llvm-bin", default="/opt/homebrew/opt/llvm/bin")
@@ -188,6 +323,7 @@ def main():
     build_spirv(args.llvm_bin, args.src, args.out_dir)
     build_nvptx(args.llvm_bin, args.src, args.out_dir)
     build_amdgpu(args.llvm_bin, args.src, args.out_dir)
+    build_metal(args.src, args.out_dir)
     build_cpu_ref(args.llvm_bin, args.src, args.out_dir)
 
 

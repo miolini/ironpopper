@@ -25,7 +25,7 @@ CLI_BIN     := $(BUILD_DIR)/ironpopper
 
 OPT_LEVEL ?= -O2
 
-.PHONY: all verify native wasm cli gpu test-gpu test clean
+.PHONY: all verify native wasm cli gpu test-gpu metal test clean
 
 all: verify native wasm
 
@@ -78,12 +78,22 @@ GPU_MLIR    := src/gpu/kernels.mlir
 GPU_SPV     := $(GPU_DIR)/kernels.spv
 GPU_PTX     := $(GPU_DIR)/kernels.ptx
 GPU_AMDGPU  := $(GPU_DIR)/kernels.amdgpu.s
+GPU_METAL   := $(GPU_DIR)/kernels.metal
 GPU_CPU_OBJ := $(GPU_DIR)/kernels.cpu.o
+METAL_BIN   := $(BUILD_DIR)/ironpopper-metal
 
-$(GPU_CPU_OBJ) $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU): $(GPU_MLIR) src/gpu/build_gpu.py
+$(GPU_CPU_OBJ) $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_METAL): $(GPU_MLIR) src/gpu/build_gpu.py
 	python3 src/gpu/build_gpu.py --llvm-bin $(LLVM_BIN) --src $(GPU_MLIR) --out-dir $(GPU_DIR)
 
-gpu: $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_CPU_OBJ)
+gpu: $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_METAL) $(GPU_CPU_OBJ)
+
+$(METAL_BIN): hosts/gpu/metal_runner.m $(NATIVE_OBJ) $(GPU_CPU_OBJ) $(GPU_METAL)
+	$(CC) $(OPT_LEVEL) -fobjc-arc -Wall -Wextra -Ihosts/posix -Ihosts/gpu \
+		hosts/gpu/metal_runner.m $(NATIVE_OBJ) $(GPU_CPU_OBJ) \
+		-framework Metal -framework Foundation -o $@
+	@echo "[OK] Built Apple Metal GPU runner: $(METAL_BIN)"
+
+metal: $(METAL_BIN)
 
 $(TEST_DIR)/test_gpu_mlir: tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ)
 	@mkdir -p $(TEST_DIR)
