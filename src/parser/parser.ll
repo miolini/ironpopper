@@ -18,13 +18,17 @@
   ptr, ptr, ptr, ptr, i32, i32
 }
 
+%IpLiteral = type { i32, i32, [8 x i32] }
+%IpClause  = type { %IpLiteral, i32, i32, [12 x %IpLiteral] }
+
 %IpKB = type {
   ptr, %IpInterner, %IpInterner, %IpInterner,
   ptr, i32, i32,
   i32, i32,
   ptr, i32, i32,
   ptr, i32, i32,
-  i32, i32, i32, i32, i32, i32
+  i32, i32, i32, i32, i32, i32,
+  ptr, i32, i32
 }
 
 %IpLexer = type {
@@ -36,6 +40,7 @@
 declare i32 @ip_kb_get_or_add_pred(ptr, ptr, i64, i32)
 declare ptr @ip_kb_pred_info(ptr, i32)
 declare i32 @ip_kb_add_fact(ptr, i32, ptr)
+declare i32 @ip_kb_add_bk_rule(ptr, ptr)
 declare i32 @ip_kb_add_example(ptr, i1, i32, ptr)
 declare i32 @ip_interner_intern(ptr, ptr, i64)
 declare ptr @ip_interner_str_ptr(ptr, i32)
@@ -941,13 +946,72 @@ ret.false:
   ret i1 false
 }
 
-; Parse bk.pl ground facts into %IpKB. Returns IP_OK (0) or error code.
+; Helper: map a variable symbol ID into local var_syms[0..num_vars-1] (max 16).
+; Returns var index 0..15, or -1 if full or not an uppercase variable.
+define internal i32 @map_rule_var(ptr %kb, i32 %sym_id, ptr %var_syms, ptr %p_nvars) {
+entry:
+  %p_si = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %sp = call ptr @ip_interner_str_ptr(ptr %p_si, i32 %sym_id)
+  %sl = call i64 @ip_interner_str_len(ptr %p_si, i32 %sym_id)
+  %empty = icmp eq i64 %sl, 0
+  br i1 %empty, label %ret.err, label %chk.up
+
+chk.up:
+  %c0 = load i8, ptr %sp, align 1
+  %u1 = icmp uge i8 %c0, 65
+  %u2 = icmp ule i8 %c0, 90
+  %is_up = and i1 %u1, %u2
+  br i1 %is_up, label %search.init, label %ret.err
+
+search.init:
+  %nv = load i32, ptr %p_nvars, align 4
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %search.init ], [ %i.next, %step ]
+  %more = icmp slt i32 %i, %nv
+  br i1 %more, label %body, label %add.new
+
+body:
+  %pv = getelementptr inbounds i32, ptr %var_syms, i32 %i
+  %vs = load i32, ptr %pv, align 4
+  %eq = icmp eq i32 %vs, %sym_id
+  br i1 %eq, label %ret.found, label %step
+
+ret.found:
+  ret i32 %i
+
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+
+add.new:
+  %full = icmp sge i32 %nv, 16
+  br i1 %full, label %ret.err, label %do.add
+
+do.add:
+  %pnew = getelementptr inbounds i32, ptr %var_syms, i32 %nv
+  store i32 %sym_id, ptr %pnew, align 4
+  %nv1 = add i32 %nv, 1
+  store i32 %nv1, ptr %p_nvars, align 4
+  ret i32 %nv
+
+ret.err:
+  ret i32 -1
+}
+
+; Parse bk.pl ground facts and pure Horn-clause rules into %IpKB. Returns IP_OK (0) or error code.
 ; ============================================================================
 define i32 @ip_parse_bk(ptr %kb, ptr %buf, i64 %len) {
 entry:
   %lex = alloca %IpLexer, align 8
   %pid = alloca i32, align 4
   %args = alloca [8 x i32], align 4
+  %bpid = alloca i32, align 4
+  %bargs = alloca [8 x i32], align 4
+  %rule_cl = alloca %IpClause, align 8
+  %var_syms = alloca [16 x i32], align 4
+  %nvars = alloca i32, align 4
   %l0 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 0
   %l1 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 1
   %l2 = getelementptr inbounds %IpLexer, ptr %lex, i32 0, i32 2
@@ -971,9 +1035,108 @@ read.fact:
   br i1 %bad, label %skip.stmt, label %chk.dot
 
 chk.dot:
-  ; Only add ground facts terminated by '.'; if followed by ':-' it's a rule, skip to '.'
+  ; If terminated by '.', it's a ground fact; if followed by ':-', try parsing a Horn rule!
   %has_dot = call i1 @lex_expect(ptr %lex, i8 46)
-  br i1 %has_dot, label %add.fact, label %skip.stmt
+  br i1 %has_dot, label %add.fact, label %chk.neck
+
+chk.neck:
+  %has_col = call i1 @lex_expect(ptr %lex, i8 58)
+  br i1 %has_col, label %chk.dash, label %skip.stmt
+
+chk.dash:
+  %has_dsh = call i1 @lex_expect(ptr %lex, i8 45)
+  br i1 %has_dsh, label %parse.rule.init, label %skip.stmt
+
+parse.rule.init:
+  store i32 0, ptr %nvars, align 4
+  %hpid_r = load i32, ptr %pid, align 4
+  %rh0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 0, i32 0
+  %rh1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 0, i32 1
+  store i32 %hpid_r, ptr %rh0, align 4
+  store i32 %ar, ptr %rh1, align 4
+  br label %rh.loop
+
+rh.loop:
+  %rhk = phi i32 [ 0, %parse.rule.init ], [ %rhk.next, %rh.step ]
+  %rhm = icmp slt i32 %rhk, %ar
+  br i1 %rhm, label %rh.body, label %rb.init
+
+rh.body:
+  %p_ha = getelementptr inbounds [8 x i32], ptr %args, i32 0, i32 %rhk
+  %ha_s = load i32, ptr %p_ha, align 4
+  %hv = call i32 @map_rule_var(ptr %kb, i32 %ha_s, ptr %var_syms, ptr %nvars)
+  %hv_bad = icmp slt i32 %hv, 0
+  br i1 %hv_bad, label %skip.stmt, label %rh.step
+
+rh.step:
+  %p_rhv = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 0, i32 2, i32 %rhk
+  store i32 %hv, ptr %p_rhv, align 4
+  %rhk.next = add i32 %rhk, 1
+  br label %rh.loop
+
+rb.init:
+  br label %rb.loop
+
+rb.loop:
+  %bi = phi i32 [ 0, %rb.init ], [ %bi.next, %rb.more ]
+  %too_long = icmp sge i32 %bi, 12
+  br i1 %too_long, label %skip.stmt, label %rb.read
+
+rb.read:
+  %bar = call i32 @parse_ground_atom(ptr %kb, ptr %lex, ptr %bpid, ptr %bargs)
+  %bar_bad = icmp sle i32 %bar, 0
+  br i1 %bar_bad, label %skip.stmt, label %rb.map.init
+
+rb.map.init:
+  %bpid_v = load i32, ptr %bpid, align 4
+  %bl0 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 0
+  %bl1 = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 1
+  store i32 %bpid_v, ptr %bl0, align 4
+  store i32 %bar, ptr %bl1, align 4
+  br label %rb.map.loop
+
+rb.map.loop:
+  %bk = phi i32 [ 0, %rb.map.init ], [ %bk.next, %rb.map.step ]
+  %bkm = icmp slt i32 %bk, %bar
+  br i1 %bkm, label %rb.map.body, label %rb.after.lit
+
+rb.map.body:
+  %p_ba = getelementptr inbounds [8 x i32], ptr %bargs, i32 0, i32 %bk
+  %ba_s = load i32, ptr %p_ba, align 4
+  %bv = call i32 @map_rule_var(ptr %kb, i32 %ba_s, ptr %var_syms, ptr %nvars)
+  %bv_bad = icmp slt i32 %bv, 0
+  br i1 %bv_bad, label %skip.stmt, label %rb.map.step
+
+rb.map.step:
+  %p_rbv = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 3, i32 %bi, i32 2, i32 %bk
+  store i32 %bv, ptr %p_rbv, align 4
+  %bk.next = add i32 %bk, 1
+  br label %rb.map.loop
+
+rb.after.lit:
+  %bi.next = add i32 %bi, 1
+  %has_cm = call i1 @lex_expect(ptr %lex, i8 44)
+  br i1 %has_cm, label %rb.more, label %rb.end
+
+rb.more:
+  br label %rb.loop
+
+rb.end:
+  %has_rdot = call i1 @lex_expect(ptr %lex, i8 46)
+  br i1 %has_rdot, label %rb.commit, label %skip.stmt
+
+rb.commit:
+  %p_rnb = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 1
+  %p_rnv = getelementptr inbounds %IpClause, ptr %rule_cl, i32 0, i32 2
+  %nv_fin = load i32, ptr %nvars, align 4
+  store i32 %bi.next, ptr %p_rnb, align 4
+  store i32 %nv_fin, ptr %p_rnv, align 4
+  %rc_r = call i32 @ip_kb_add_bk_rule(ptr %kb, ptr %rule_cl)
+  %ok_r = icmp eq i32 %rc_r, 0
+  br i1 %ok_r, label %stmt.loop, label %ret.err.r
+
+ret.err.r:
+  ret i32 %rc_r
 
 add.fact:
   ; Skip non-ground Prolog pattern facts like `tail([_|T],T).` or `head([H|_],H).`

@@ -29,7 +29,8 @@
   i32, i32,
   ptr, i32, i32,
   ptr, i32, i32,
-  i32, i32, i32, i32, i32, i32
+  i32, i32, i32, i32, i32, i32,
+  ptr, i32, i32
 }
 
 declare ptr @ip_kb_pred_info(ptr, i32)
@@ -61,6 +62,12 @@ declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture reado
 @.b.at_bottom = private unnamed_addr constant [9 x i8] c"at_bottom"
 @.b.at_right  = private unnamed_addr constant [8 x i8] c"at_right"
 @.b.at_top    = private unnamed_addr constant [6 x i8] c"at_top"
+@.b.succ      = private unnamed_addr constant [4 x i8] c"succ"
+@.b.is_list   = private unnamed_addr constant [7 x i8] c"is_list"
+@.b.prepend   = private unnamed_addr constant [7 x i8] c"prepend"
+@.b.my_append = private unnamed_addr constant [9 x i8] c"my_append"
+@.b.append_   = private unnamed_addr constant [7 x i8] c"append_"
+@.b.add       = private unnamed_addr constant [3 x i8] c"add"
 @.b.empty_lst = private unnamed_addr constant [2 x i8] c"[]"
 
 ; Identify builtin kind for predicate %pred_id (only when fact_count == 0).
@@ -116,12 +123,16 @@ a1.21:
 r21: ret i32 21
 a1.22:
   %m22 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.at_top, i64 6)
-  br i1 %m22, label %r22, label %ret.none
+  br i1 %m22, label %r22, label %a1.24
 r22: ret i32 22
+a1.24:
+  %m24 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.is_list, i64 7)
+  br i1 %m24, label %r24, label %ret.none
+r24: ret i32 24
 
 chk.ar2:
   %is_ar2 = icmp eq i32 %ar, 2
-  br i1 %is_ar2, label %ar2, label %ret.none
+  br i1 %is_ar2, label %ar2, label %chk.ar3
 
 ar2:
   %m1 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.head, i64 4)
@@ -173,8 +184,33 @@ a2.17:
 r17: ret i32 17
 a2.18:
   %m18 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.left, i64 4)
-  br i1 %m18, label %r18, label %ret.none
+  br i1 %m18, label %r18, label %a2.23
 r18: ret i32 18
+a2.23:
+  %m23 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.succ, i64 4)
+  br i1 %m23, label %r23, label %ret.none
+r23: ret i32 23
+
+chk.ar3:
+  %is_ar3 = icmp eq i32 %ar, 3
+  br i1 %is_ar3, label %ar3, label %ret.none
+
+ar3:
+  %m25 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.prepend, i64 7)
+  br i1 %m25, label %r25, label %a3.26
+r25: ret i32 25
+a3.26:
+  %m26 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.my_append, i64 9)
+  br i1 %m26, label %r26, label %a3.27
+r26: ret i32 26
+a3.27:
+  %m27 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.append_, i64 7)
+  br i1 %m27, label %r27, label %a3.28
+r27: ret i32 27
+a3.28:
+  %m28 = call i1 @ip_bytes_eq(ptr %np, i64 %nl, ptr @.b.add, i64 3)
+  br i1 %m28, label %r28, label %ret.none
+r28: ret i32 28
 
 ret.none:
   ret i32 0
@@ -521,19 +557,21 @@ entry:
 }
 
 ; Public: Check if builtin %kind is ready to run given literal-local %lit_bmask
-; (bit 0 = arg0 bound, bit 1 = arg1 bound).
+; (bit 0 = arg0 bound, bit 1 = arg1 bound, bit 2 = arg2 bound).
 define i1 @ip_builtin_ready(i32 %kind, i32 %lit_bmask) {
 entry:
   %b0 = and i32 %lit_bmask, 1
   %has0 = icmp ne i32 %b0, 0
   %b1 = and i32 %lit_bmask, 2
   %has1 = icmp ne i32 %b1, 0
-  ; geq (12) and gt (13) require BOTH args bound
+  ; geq (12), gt (13), and arity-3 builtins (25..28) require BOTH arg0 and arg1 bound
   %is_cmp1 = icmp eq i32 %kind, 12
   %is_cmp2 = icmp eq i32 %kind, 13
-  %is_cmp = or i1 %is_cmp1, %is_cmp2
+  %is_ar3 = icmp sge i32 %kind, 25
+  %is_cmp0 = or i1 %is_cmp1, %is_cmp2
+  %need_both = or i1 %is_cmp0, %is_ar3
   %both = and i1 %has0, %has1
-  %res = select i1 %is_cmp, i1 %both, i1 %has0
+  %res = select i1 %need_both, i1 %both, i1 %has0
   ret i1 %res
 }
 
@@ -553,6 +591,10 @@ dispatch:
   %has1 = icmp ne i32 %b1, 0
   %pa1 = getelementptr inbounds i32, ptr %args, i32 1
   %a1 = load i32, ptr %pa1, align 4
+  %b2 = and i32 %lit_bmask, 4
+  %has2 = icmp ne i32 %b2, 0
+  %pa2 = getelementptr inbounds i32, ptr %args, i32 2
+  %a2 = load i32, ptr %pa2, align 4
 
   ; For all deterministic builtins (everything except element/2 with unbound arg1), iter_idx > 0 -> fail
   %is_elem = icmp eq i32 %kind, 5
@@ -592,6 +634,12 @@ sw:
     i32 20, label %do.at_bottom
     i32 21, label %do.at_right
     i32 22, label %do.at_top
+    i32 23, label %do.inc
+    i32 24, label %do.is_list
+    i32 25, label %do.prepend
+    i32 26, label %do.my_append
+    i32 27, label %do.append_
+    i32 28, label %do.add
   ]
 
 do.head:
@@ -880,6 +928,194 @@ at.chk:
   %atr = icmp eq i64 %aty, 10
   %atri = zext i1 %atr to i32
   ret i32 %atri
+
+do.is_list:
+  %p_si_il = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %sp_il = call ptr @ip_interner_str_ptr(ptr %p_si_il, i32 %a0)
+  %sl_il = call i64 @ip_interner_str_len(ptr %p_si_il, i32 %a0)
+  %il_ge2 = icmp uge i64 %sl_il, 2
+  br i1 %il_ge2, label %il.chk, label %ret.fail
+il.chk:
+  %il_c0 = load i8, ptr %sp_il, align 1
+  %il_m1 = sub i64 %sl_il, 1
+  %il_pe = getelementptr inbounds i8, ptr %sp_il, i64 %il_m1
+  %il_ce = load i8, ptr %il_pe, align 1
+  %il_ok1 = icmp eq i8 %il_c0, 91
+  %il_ok2 = icmp eq i8 %il_ce, 93
+  %il_ok = and i1 %il_ok1, %il_ok2
+  %il_r = zext i1 %il_ok to i32
+  ret i32 %il_r
+
+; prepend(Elem, List, OutList) -> "[" + Elem + ("," + inner(List) if non-empty) + "]"
+do.prepend:
+  br i1 %has1, label %prep.go, label %ret.fail
+prep.go:
+  %p_si_pr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %ep = call ptr @ip_interner_str_ptr(ptr %p_si_pr, i32 %a0)
+  %el = call i64 @ip_interner_str_len(ptr %p_si_pr, i32 %a0)
+  %lp = call ptr @ip_interner_str_ptr(ptr %p_si_pr, i32 %a1)
+  %ll_p = call i64 @ip_interner_str_len(ptr %p_si_pr, i32 %a1)
+  %lp_ge2 = icmp uge i64 %ll_p, 2
+  br i1 %lp_ge2, label %prep.chk, label %ret.fail
+prep.chk:
+  %lp_c0 = load i8, ptr %lp, align 1
+  %lp_is_l = icmp eq i8 %lp_c0, 91
+  br i1 %lp_is_l, label %prep.build, label %ret.fail
+prep.build:
+  %lbuf = alloca [4096 x i8], align 1
+  %tot_p = add i64 %el, %ll_p
+  %tot_p2 = add i64 %tot_p, 2
+  %fits_p = icmp ule i64 %tot_p2, 4096
+  br i1 %fits_p, label %prep.copy, label %ret.fail
+prep.copy:
+  store i8 91, ptr %lbuf, align 1 ; '['
+  %pd1 = getelementptr inbounds [4096 x i8], ptr %lbuf, i64 0, i64 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %pd1, ptr %ep, i64 %el, i1 false)
+  %off_p = add i64 %el, 1
+  %is_emp_p = icmp eq i64 %ll_p, 2
+  br i1 %is_emp_p, label %prep.close, label %prep.tail
+prep.tail:
+  %p_cm = getelementptr inbounds [4096 x i8], ptr %lbuf, i64 0, i64 %off_p
+  store i8 44, ptr %p_cm, align 1 ; ','
+  %off_p2 = add i64 %off_p, 1
+  %pd2 = getelementptr inbounds [4096 x i8], ptr %lbuf, i64 0, i64 %off_p2
+  %ls_p = getelementptr inbounds i8, ptr %lp, i64 1
+  %rem_p = sub i64 %ll_p, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %pd2, ptr %ls_p, i64 %rem_p, i1 false)
+  %fin_p = add i64 %off_p2, %rem_p
+  br label %prep.done
+prep.close:
+  %p_rb = getelementptr inbounds [4096 x i8], ptr %lbuf, i64 0, i64 %off_p
+  store i8 93, ptr %p_rb, align 1 ; ']'
+  %fin_p0 = add i64 %off_p, 1
+  br label %prep.done
+prep.done:
+  %plen_fin = phi i64 [ %fin_p, %prep.tail ], [ %fin_p0, %prep.close ]
+  %pr_sid = call i32 @ip_interner_intern(ptr %p_si_pr, ptr %lbuf, i64 %plen_fin)
+  br label %emit.arg2
+
+; my_append(L1, L2, L3) -> list concatenation
+do.my_append:
+  br i1 %has1, label %ma.go, label %ret.fail
+ma.go:
+  %p_si_ma = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %l1p = call ptr @ip_interner_str_ptr(ptr %p_si_ma, i32 %a0)
+  %l1l = call i64 @ip_interner_str_len(ptr %p_si_ma, i32 %a0)
+  %l2p = call ptr @ip_interner_str_ptr(ptr %p_si_ma, i32 %a1)
+  %l2l = call i64 @ip_interner_str_len(ptr %p_si_ma, i32 %a1)
+  %ma_ok1 = icmp uge i64 %l1l, 2
+  %ma_ok2 = icmp uge i64 %l2l, 2
+  %ma_ok = and i1 %ma_ok1, %ma_ok2
+  br i1 %ma_ok, label %ma.chk, label %ret.fail
+ma.chk:
+  %ma_c1 = load i8, ptr %l1p, align 1
+  %ma_c2 = load i8, ptr %l2p, align 1
+  %ma_l1 = icmp eq i8 %ma_c1, 91
+  %ma_l2 = icmp eq i8 %ma_c2, 91
+  %ma_both = and i1 %ma_l1, %ma_l2
+  br i1 %ma_both, label %ma.empty1, label %ret.fail
+ma.empty1:
+  %e1 = icmp eq i64 %l1l, 2
+  br i1 %e1, label %ma.ret2, label %ma.empty2
+ma.ret2:
+  br label %emit.arg2
+ma.empty2:
+  %e2 = icmp eq i64 %l2l, 2
+  br i1 %e2, label %ma.ret1, label %ma.concat
+ma.ret1:
+  br label %emit.arg2
+ma.concat:
+  %mabuf = alloca [4096 x i8], align 1
+  %ma_tot = add i64 %l1l, %l2l
+  %ma_fits = icmp ule i64 %ma_tot, 4096
+  br i1 %ma_fits, label %ma.copy, label %ret.fail
+ma.copy:
+  %l1_m1 = sub i64 %l1l, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %mabuf, ptr %l1p, i64 %l1_m1, i1 false)
+  %p_mac = getelementptr inbounds [4096 x i8], ptr %mabuf, i64 0, i64 %l1_m1
+  store i8 44, ptr %p_mac, align 1 ; ','
+  %ma_d2 = getelementptr inbounds [4096 x i8], ptr %mabuf, i64 0, i64 %l1l
+  %ma_s2 = getelementptr inbounds i8, ptr %l2p, i64 1
+  %l2_m1 = sub i64 %l2l, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %ma_d2, ptr %ma_s2, i64 %l2_m1, i1 false)
+  %ma_len = add i64 %l1l, %l2_m1
+  %ma_sid = call i32 @ip_interner_intern(ptr %p_si_ma, ptr %mabuf, i64 %ma_len)
+  br label %emit.arg2
+
+; append_(List, Elem, OutList) -> append single element to end of list
+do.append_:
+  br i1 %has1, label %ap.go, label %ret.fail
+ap.go:
+  %p_si_ap = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %alp = call ptr @ip_interner_str_ptr(ptr %p_si_ap, i32 %a0)
+  %all_l = call i64 @ip_interner_str_len(ptr %p_si_ap, i32 %a0)
+  %aep = call ptr @ip_interner_str_ptr(ptr %p_si_ap, i32 %a1)
+  %ael = call i64 @ip_interner_str_len(ptr %p_si_ap, i32 %a1)
+  %ap_ge2 = icmp uge i64 %all_l, 2
+  br i1 %ap_ge2, label %ap.chk, label %ret.fail
+ap.chk:
+  %ap_c0 = load i8, ptr %alp, align 1
+  %ap_is_l = icmp eq i8 %ap_c0, 91
+  br i1 %ap_is_l, label %ap.build, label %ret.fail
+ap.build:
+  %apbuf = alloca [4096 x i8], align 1
+  %ap_tot = add i64 %all_l, %ael
+  %ap_tot2 = add i64 %ap_tot, 2
+  %ap_fits = icmp ule i64 %ap_tot2, 4096
+  br i1 %ap_fits, label %ap.copy, label %ret.fail
+ap.copy:
+  %ap_m1 = sub i64 %all_l, 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %apbuf, ptr %alp, i64 %ap_m1, i1 false)
+  %ap_emp = icmp eq i64 %all_l, 2
+  br i1 %ap_emp, label %ap.elem, label %ap.comma
+ap.comma:
+  %p_apc = getelementptr inbounds [4096 x i8], ptr %apbuf, i64 0, i64 %ap_m1
+  store i8 44, ptr %p_apc, align 1
+  br label %ap.elem
+ap.elem:
+  %ap_off = phi i64 [ %ap_m1, %ap.copy ], [ %all_l, %ap.comma ]
+  %ap_de = getelementptr inbounds [4096 x i8], ptr %apbuf, i64 0, i64 %ap_off
+  call void @llvm.memcpy.p0.p0.i64(ptr %ap_de, ptr %aep, i64 %ael, i1 false)
+  %ap_rb_o = add i64 %ap_off, %ael
+  %p_aprb = getelementptr inbounds [4096 x i8], ptr %apbuf, i64 0, i64 %ap_rb_o
+  store i8 93, ptr %p_aprb, align 1
+  %ap_len = add i64 %ap_rb_o, 1
+  %ap_sid = call i32 @ip_interner_intern(ptr %p_si_ap, ptr %apbuf, i64 %ap_len)
+  br label %emit.arg2
+
+; add(A, B, C) -> C = A + B
+do.add:
+  br i1 %has1, label %add.go, label %ret.fail
+add.go:
+  %p_si_ad = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1
+  %sp_ad0 = call ptr @ip_interner_str_ptr(ptr %p_si_ad, i32 %a0)
+  %sl_ad0 = call i64 @ip_interner_str_len(ptr %p_si_ad, i32 %a0)
+  %sp_ad1 = call ptr @ip_interner_str_ptr(ptr %p_si_ad, i32 %a1)
+  %sl_ad1 = call i64 @ip_interner_str_len(ptr %p_si_ad, i32 %a1)
+  %ok_ad0 = call i1 @parse_i64(ptr %sp_ad0, i64 %sl_ad0, ptr %v0_tmp)
+  %ok_ad1 = call i1 @parse_i64(ptr %sp_ad1, i64 %sl_ad1, ptr %v1_tmp)
+  %ok_ad = and i1 %ok_ad0, %ok_ad1
+  br i1 %ok_ad, label %add.calc, label %ret.fail
+add.calc:
+  %adv0 = load i64, ptr %v0_tmp, align 8
+  %adv1 = load i64, ptr %v1_tmp, align 8
+  %ad_sum = add i64 %adv0, %adv1
+  %ad_len = call i64 @fmt_i64(i64 %ad_sum, ptr %num_buf)
+  %ad_sid = call i32 @ip_interner_intern(ptr %p_si_ad, ptr %num_buf, i64 %ad_len)
+  br label %emit.arg2
+
+emit.arg2:
+  %res_sid2 = phi i32 [ %pr_sid, %prep.done ], [ %a1, %ma.ret2 ], [ %a0, %ma.ret1 ], [ %ma_sid, %ma.copy ], [ %ap_sid, %ap.elem ], [ %ad_sid, %add.calc ]
+  br i1 %has2, label %cmp.arg2, label %bind.arg2
+
+cmp.arg2:
+  %eq2 = icmp eq i32 %res_sid2, %a2
+  %eq2i = zext i1 %eq2 to i32
+  ret i32 %eq2i
+
+bind.arg2:
+  store i32 %res_sid2, ptr %out_arg1, align 4
+  ret i32 1
 
 emit.arg1:
   %res_sid = phi i32 [ %hv, %chk.head ], [ %tv, %chk.tail ], [ %lh, %last.found ], [ %isid, %inc.fmt ], [ %dsid, %dec.fmt ], [ %lsid, %len.done ], [ %usid, %up.emit ], [ %dnsid, %dn.emit ], [ %rgsid, %rg.emit ], [ %lfsid, %lf.emit ]

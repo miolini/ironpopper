@@ -28,7 +28,8 @@
   i32, i32,
   ptr, i32, i32,
   ptr, i32, i32,
-  i32, i32, i32, i32, i32, i32
+  i32, i32, i32, i32, i32, i32,
+  ptr, i32, i32
 }
 
 ; Per-predicate flags bitmask:
@@ -49,6 +50,7 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i1  @ip_kb_has_fact(ptr, i32, ptr)
 declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
 declare i32 @ip_builtin_kind(ptr, i32)
+declare i1  @ip_kb_has_bk_rules(ptr, i32)
 
 ; Analyze %kb and populate %bkcons (allocated from %kb->arena).
 ; Returns IP_OK (0) or IP_ERR_OOM (1).
@@ -97,10 +99,14 @@ pred.check.cnt:
   br i1 %is_empty, label %mark.empty, label %pred.check.ar2
 
 mark.empty:
-  ; Check if this predicate is a built-in (list/arithmetic/robot) before marking empty
+  ; Check if this predicate is a built-in or has derived BK Horn rules before marking empty
   %bkind = call i32 @ip_builtin_kind(ptr %kb, i32 %p)
   %is_builtin = icmp ne i32 %bkind, 0
-  br i1 %is_builtin, label %mark.builtin, label %do.mark.empty
+  br i1 %is_builtin, label %mark.builtin, label %chk.bkrule
+
+chk.bkrule:
+  %has_bkr = call i1 @ip_kb_has_bk_rules(ptr %kb, i32 %p)
+  br i1 %has_bkr, label %pred.step, label %do.mark.empty
 
 mark.builtin:
   ; Functional, irreflexive, asymmetric binary builtins:

@@ -27,7 +27,8 @@
   i32, i32,
   ptr, i32, i32,
   ptr, i32, i32,
-  i32, i32, i32, i32, i32, i32
+  i32, i32, i32, i32, i32, i32,
+  ptr, i32, i32
 }
 
 %IpLiteral = type {
@@ -71,6 +72,7 @@ declare ptr @ip_kb_pred_info(ptr, i32)
 declare i1  @ip_kb_has_fact(ptr, i32, ptr)
 declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
 declare i32 @ip_kb_arg1_bucket(ptr, i32, i32)
+declare i1  @ip_kb_has_bk_rules(ptr, i32)
 declare i32 @ip_builtin_kind(ptr, i32)
 declare i1  @ip_builtin_ready(i32, i32)
 declare i32 @ip_builtin_eval(ptr, i32, ptr, i32, i32, ptr)
@@ -384,13 +386,25 @@ hb.chk1:
   %b1_f = icmp ne i32 %b1_i, 0
   %lbm1_z = zext i1 %b1_f to i32
   %lbm1 = shl i32 %lbm1_z, 1
-  %lbm_both = or i32 %lbm0, %lbm1
+  %lbm_01 = or i32 %lbm0, %lbm1
+  %has_a2_b = icmp sge i32 %arity, 3
+  br i1 %has_a2_b, label %hb.chk2, label %hb.run
+
+hb.chk2:
+  %p_bv2 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 2
+  %bv2 = load i32, ptr %p_bv2, align 4
+  %bv2b = shl i32 1, %bv2
+  %b2_i = and i32 %bound_mask, %bv2b
+  %b2_f = icmp ne i32 %b2_i, 0
+  %lbm2_z = zext i1 %b2_f to i32
+  %lbm2 = shl i32 %lbm2_z, 2
+  %lbm_012 = or i32 %lbm_01, %lbm2
   br label %hb.run
 
 hb.run:
-  %lit_bmask = phi i32 [ %lbm0, %handle.builtin ], [ %lbm_both, %hb.chk1 ]
-  %bv1_phi = phi i32 [ 0, %handle.builtin ], [ %bv1, %hb.chk1 ]
-  %b1_bound = phi i1 [ true, %handle.builtin ], [ %b1_f, %hb.chk1 ]
+  %lit_bmask = phi i32 [ %lbm0, %handle.builtin ], [ %lbm_01, %hb.chk1 ], [ %lbm_012, %hb.chk2 ]
+  %out_var = phi i32 [ 0, %handle.builtin ], [ %bv1, %hb.chk1 ], [ %bv2, %hb.chk2 ]
+  %out_bound = phi i1 [ true, %handle.builtin ], [ %b1_f, %hb.chk1 ], [ %b2_f, %hb.chk2 ]
   %out_a1 = alloca i32, align 4
   br label %hb.loop
 
@@ -401,13 +415,13 @@ hb.loop:
   br i1 %bok, label %hb.bind, label %ret.false
 
 hb.bind:
-  br i1 %b1_bound, label %hb.recurse.same, label %hb.bind.a1
+  br i1 %out_bound, label %hb.recurse.same, label %hb.bind.out
 
-hb.bind.a1:
+hb.bind.out:
   %new_a1 = load i32, ptr %out_a1, align 4
-  %p_env1 = getelementptr inbounds i32, ptr %env, i32 %bv1_phi
+  %p_env1 = getelementptr inbounds i32, ptr %env, i32 %out_var
   store i32 %new_a1, ptr %p_env1, align 4
-  %bv1_bit = shl i32 1, %bv1_phi
+  %bv1_bit = shl i32 1, %out_var
   %new_bm = or i32 %bound_mask, %bv1_bit
   %ok_b1 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %new_bm, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
   br i1 %ok_b1, label %ret.true, label %hb.next
@@ -421,6 +435,37 @@ hb.next:
   br label %hb.loop
 
 handle.kb.ground:
+  ; Check if %pid has derived BK Horn rules in %kb->bk_rules
+  %has_bkr = call i1 @ip_kb_has_bk_rules(ptr %kb, i32 %pid)
+  br i1 %has_bkr, label %handle.bk.rule, label %handle.kb.facts
+
+handle.bk.rule:
+  %bk_prog = alloca %IpProgram, align 8
+  %p_bkr_arr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 21
+  %p_bkr_cnt = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 22
+  %bkr_arr = load ptr, ptr %p_bkr_arr, align 8
+  %bkr_cnt = load i32, ptr %p_bkr_cnt, align 4
+  %bkp0 = getelementptr inbounds %IpProgram, ptr %bk_prog, i32 0, i32 0
+  %bkp1 = getelementptr inbounds %IpProgram, ptr %bk_prog, i32 0, i32 1
+  %bkp2 = getelementptr inbounds %IpProgram, ptr %bk_prog, i32 0, i32 2
+  store ptr %bkr_arr, ptr %bkp0, align 8
+  store i32 %bkr_cnt, ptr %bkp1, align 4
+  store i32 0, ptr %bkp2, align 4
+  br i1 %all_b, label %bkr.all.bound, label %bkr.unbound
+
+bkr.all.bound:
+  %ok_bkr_g = call i1 @eval_ground_goal(ptr %kb, ptr %bk_prog, i32 %pid, i32 %arity, ptr %gargs, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_bkr_g, label %bkr.recurse, label %handle.kb.facts
+
+bkr.recurse:
+  %ok_bkr_rest = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_bkr_rest, label %ret.true, label %handle.kb.facts
+
+bkr.unbound:
+  %ok_bkr_pi = call i1 @eval_pi_lit(ptr %kb, ptr %bk_prog, ptr %clause, ptr %lit, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_bkr_pi, label %ret.true, label %handle.kb.facts
+
+handle.kb.facts:
   br i1 %all_b, label %kb.all.bound, label %kb.search
 
 kb.all.bound:

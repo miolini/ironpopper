@@ -42,6 +42,9 @@
   i32         ; 20: only_once (0/1)
 }
 
+%IpLiteral = type { i32, i32, [8 x i32] }
+%IpClause  = type { %IpLiteral, i32, i32, [12 x %IpLiteral] }
+
 %IpKB = type {
   ptr,         ; 0: arena
   %IpInterner, ; 1: sym_interner (constants/atoms/ints/lists)
@@ -63,7 +66,10 @@
   i32,         ; 17: max_clauses (default 100)
   i32,         ; 18: enable_recursion (0/1)
   i32,         ; 19: enable_pi (0/1)
-  i32          ; 20: unique_type_mask (bit tid = 1 if unique_type(T))
+  i32,         ; 20: unique_type_mask (bit tid = 1 if unique_type(T))
+  ptr,         ; 21: bk_rules (%IpClause* array for derived BK Horn clauses)
+  i32,         ; 22: num_bk_rules
+  i32          ; 23: bk_rules_cap
 }
 
 declare ptr @ip_arena_alloc(ptr, i64, i64)
@@ -202,6 +208,12 @@ store.defaults:
   store i32 0, ptr %f19, align 4
   %f20 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 20
   store i32 0, ptr %f20, align 4
+  %f21 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 21
+  store ptr null, ptr %f21, align 8
+  %f22 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 22
+  store i32 0, ptr %f22, align 4
+  %f23 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 23
+  store i32 0, ptr %f23, align 4
   ret i32 0
 
 err.oom:
@@ -744,4 +756,92 @@ lookup:
 
 ret.none:
   ret i32 -1
+}
+
+; Add a derived BK Horn clause to %kb->bk_rules. Returns IP_OK (0) or IP_ERR_OOM (1).
+define i32 @ip_kb_add_bk_rule(ptr %kb, ptr %clause) {
+entry:
+  %p_arr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 21
+  %p_cnt = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 22
+  %p_cap = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 23
+  %arr = load ptr, ptr %p_arr, align 8
+  %cnt = load i32, ptr %p_cnt, align 4
+  %cap = load i32, ptr %p_cap, align 4
+  %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
+  %cl_sz = ptrtoint ptr %cl_sz_p to i64
+  %need_grow = icmp sge i32 %cnt, %cap
+  br i1 %need_grow, label %grow, label %append
+
+grow:
+  %is0 = icmp eq i32 %cap, 0
+  %cap2 = shl i32 %cap, 1
+  %new_cap = select i1 %is0, i32 16, i32 %cap2
+  %ncap64 = zext i32 %new_cap to i64
+  %bytes = mul i64 %cl_sz, %ncap64
+  %p_arena = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 0
+  %arena = load ptr, ptr %p_arena, align 8
+  %new_arr = call ptr @ip_arena_alloc(ptr %arena, i64 %bytes, i64 8)
+  %is_null = icmp eq ptr %new_arr, null
+  br i1 %is_null, label %err.oom, label %maybe.copy
+
+maybe.copy:
+  %has_old = icmp sgt i32 %cnt, 0
+  br i1 %has_old, label %do.copy, label %store.grown
+
+do.copy:
+  %cnt64 = zext i32 %cnt to i64
+  %obytes = mul i64 %cl_sz, %cnt64
+  call void @llvm.memcpy.p0.p0.i64(ptr %new_arr, ptr %arr, i64 %obytes, i1 false)
+  br label %store.grown
+
+store.grown:
+  store ptr %new_arr, ptr %p_arr, align 8
+  store i32 %new_cap, ptr %p_cap, align 4
+  br label %append
+
+append:
+  %cur_arr = phi ptr [ %arr, %entry ], [ %new_arr, %store.grown ]
+  %dst = getelementptr inbounds %IpClause, ptr %cur_arr, i32 %cnt
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %clause, i64 %cl_sz, i1 false)
+  %cnt1 = add i32 %cnt, 1
+  store i32 %cnt1, ptr %p_cnt, align 4
+  ret i32 0
+
+err.oom:
+  ret i32 1
+}
+
+; Check if %pred_id has any derived BK Horn rules in %kb.
+define i1 @ip_kb_has_bk_rules(ptr %kb, i32 %pred_id) {
+entry:
+  %p_cnt = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 22
+  %cnt = load i32, ptr %p_cnt, align 4
+  %empty = icmp sle i32 %cnt, 0
+  br i1 %empty, label %ret.false, label %scan.init
+
+scan.init:
+  %p_arr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 21
+  %arr = load ptr, ptr %p_arr, align 8
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %scan.init ], [ %i.next, %step ]
+  %more = icmp slt i32 %i, %cnt
+  br i1 %more, label %body, label %ret.false
+
+body:
+  %p_hp = getelementptr inbounds %IpClause, ptr %arr, i32 %i, i32 0, i32 0
+  %hp = load i32, ptr %p_hp, align 4
+  %eq = icmp eq i32 %hp, %pred_id
+  br i1 %eq, label %ret.true, label %step
+
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
 }

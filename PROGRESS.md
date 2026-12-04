@@ -59,6 +59,14 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Verified **100% exact score & optimal size parity** across PI (`kinship-pi` Sz:7), Recursion (`kinship-ancestor` Sz:6), IGGP (`iggp-minimal-decay-next-value` Sz:9, `iggp-ultimatium-goal` Sz:6), List Synthesis (`synthesis-alleven` Sz:7), Robots (`robots-linear` Sz:6), and Noisy MDL (`noisy-alzheimer_acetyl`)
   - [x] Verified bit-for-bit Native `arm64` vs zero-import `wasm32` parity across all 7 categories (with `-z stack-size=1048576` for deep MDL B&B)
   - [x] Verified 5-target cross-compilation on the final 12-module `ironpopper_core.bc` (`arm64` 44 KB, `x86_64` 48 KB, `wasm32` 55 KB, `riscv32` 55 KB, `thumbv7em` 32 KB)
+- [x] **M12: Arity-3 Builtins & General `bk.pl` Horn-Clause Rules**
+  - [x] Added `succ/2`, `is_list/1`, `prepend/3`, `my_append/3`, `append_/3`, `add/3` to `src/tester/builtins.ll` & arity-3 output binding in `src/tester/tester.ll`
+  - [x] Added general `bk.pl` Horn-clause rule parsing (`src/parser/parser.ll`), storage (`src/kb/kb.ll`), and evaluation (`src/tester/tester.ll`)
+  - [x] Verified `tests/unit/test_m12_builtins_rules.c` PASS (BK Horn rules + `add/3` + `succ/2` + `prepend/3`)
+- [ ] **M13: Full BK Constraints (`binary_disjoint`, `binary_implies`), 256-bit Masks, Coverage Subsumption, & Greedy Joiner**
+- [ ] **M14: Joint Multi-Clause Recursion & General Multi-Arity PI**
+- [ ] **M15: Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` Index & Counterexample Caching**
+- [ ] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
 
 ---
 
@@ -150,3 +158,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Increased WASM shadow stack in `Makefile` (`-z stack-size=1048576`) so deep `@mdl_bnb` recursion matches Native `arm64` bit-for-bit on `noisy-alzheimer_acetyl`.
 - Verified **100% exact TP/FP/Size parity** with Original Popper 5.0.0 across all 6 noiseless benchmarks (`kinship-pi`, `kinship-ancestor`, `iggp-minimal-decay-next-value`, `iggp-ultimatium-goal`, `synthesis-alleven`, `robots-linear`) and 31.7x–150.7x Peak RSS RAM reduction, plus 5-target cross-compilation (`arm64`, `x86_64`, `wasm32`, `riscv32`, `thumbv7em`).
 - Updated `README.md` with final 12-module multi-target footprint and full-parity benchmark table.
+
+### 2026-12-03 — Task 15: M12 — Arity-3 Builtins & General `bk.pl` Horn-Clause Rules
+- Added 6 new builtins (`succ/2`, `is_list/1`, `prepend/3`, `my_append/3`, `append_/3`, `add/3`) to `src/tester/builtins.ll` and 3-arg output binding to `src/tester/tester.ll`.
+- Added general `bk.pl` Horn-clause parsing (`@ip_parse_bk` -> `@ip_kb_add_bk_rule`), non-empty BK-rule detection (`src/bkcons/bkcons.ll`), and recursive evaluation of `kb->bk_rules` in `src/tester/tester.ll`.
+- Verified all 12 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`60,643 bytes`), and `tests/unit/test_m12_builtins_rules.c` PASS.
+- Next up: M13 — Binary BK constraints (`binary_disjoint`, `binary_implies`), 16k literal pool, coverage-based subsumption pruning, and greedy Joiner (`src/combiner/joiner.ll`).

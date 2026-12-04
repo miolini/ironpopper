@@ -23,7 +23,8 @@
   i32, i32,
   ptr, i32, i32,
   ptr, i32, i32,
-  i32, i32, i32, i32, i32, i32
+  i32, i32, i32, i32, i32, i32,
+  ptr, i32, i32
 }
 
 %IpLiteral    = type { i32, i32, [8 x i32] }

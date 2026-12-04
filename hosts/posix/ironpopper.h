@@ -122,6 +122,9 @@ typedef struct {
     int32_t     enable_recursion;
     int32_t     enable_pi;
     int32_t     unique_type_mask;
+    void       *bk_rules;
+    int32_t     num_bk_rules;
+    int32_t     bk_rules_cap;
 } IpKB;
 
 int32_t     ip_kb_init(IpKB *kb, IpArena *arena);
