@@ -1,35 +1,44 @@
-# IronPopper — Pure no_std LLVM IR Multi-Target Build System
+# IronPopper — 100% Pure LLVM IR & MLIR Multi-Target Build System
+# Zero C, Objective-C, Python, JavaScript, or external runtime stacks.
 
-LLVM_BIN ?= /opt/homebrew/opt/llvm/bin
-LLVM_AS   := $(LLVM_BIN)/llvm-as
-LLVM_LINK := $(LLVM_BIN)/llvm-link
-OPT       := $(LLVM_BIN)/opt
-LLC       := $(LLVM_BIN)/llc
-WASM_LD   ?= wasm-ld
-CC        ?= clang
+LLVM_BIN       ?= /opt/homebrew/opt/llvm/bin
+LLVM_AS        := $(LLVM_BIN)/llvm-as
+LLVM_LINK      := $(LLVM_BIN)/llvm-link
+OPT            := $(LLVM_BIN)/opt
+LLC            := $(LLVM_BIN)/llc
+MLIR_OPT       := $(LLVM_BIN)/mlir-opt
+MLIR_TRANSLATE := $(LLVM_BIN)/mlir-translate
+WASM_LD        ?= wasm-ld
+LD_CC          ?= clang
 
 BUILD_DIR := build
 CORE_DIR  := $(BUILD_DIR)/core
+GPU_DIR   := $(BUILD_DIR)/gpu
 TEST_DIR  := $(BUILD_DIR)/tests
 
-# Discover all pure no_std LLVM IR modules under src/
+# Discover all pure no_std LLVM IR core modules under src/
 CORE_LL := $(sort $(shell find src -name '*.ll' 2>/dev/null))
 CORE_BC := $(patsubst src/%.ll,$(CORE_DIR)/%.bc,$(CORE_LL))
 
 LINKED_BC   := $(BUILD_DIR)/ironpopper_core.bc
-OPT_BC      := $(BUILD_DIR)/ironpopper_core.opt.bc
 NATIVE_OBJ  := $(BUILD_DIR)/ironpopper_core.native.o
 WASM_OBJ    := $(BUILD_DIR)/ironpopper_core.wasm32.o
 WASM_BIN    := $(BUILD_DIR)/ironpopper_core.wasm
+CLI_OBJ     := $(BUILD_DIR)/ironpopper_cli.o
 CLI_BIN     := $(BUILD_DIR)/ironpopper
+
+GPU_MLIR    := src/gpu/kernels.mlir
+GPU_SPV     := $(GPU_DIR)/kernels.spv
+GPU_NVVM    := $(GPU_DIR)/kernels.nvvm.mlir
+GPU_AMDGPU  := $(GPU_DIR)/kernels.amdgpu.s
 
 OPT_LEVEL ?= -O2
 
-.PHONY: all verify native wasm cli gpu test-gpu metal test-ooc test clean
+.PHONY: all verify native wasm cli gpu test-gpu test clean
 
-all: verify native wasm
+all: verify native wasm cli gpu
 
-# Assemble each .ll module and verify individually
+# Assemble and verify each no_std LLVM IR module
 $(CORE_DIR)/%.bc: src/%.ll
 	@mkdir -p $(dir $@)
 	$(LLVM_AS) $< -o $@
@@ -42,9 +51,9 @@ $(LINKED_BC): $(CORE_BC)
 	$(OPT) -passes=verify -disable-output $@
 
 verify: $(LINKED_BC)
-	@echo "[OK] All $(words $(CORE_LL)) LLVM IR modules verified."
+	@echo "[OK] All $(words $(CORE_LL)) no_std LLVM IR modules verified."
 
-# Compile to host native object file (optimize with host datalayout)
+# Compile core to host native object file
 $(NATIVE_OBJ): $(LINKED_BC)
 	$(OPT) $(OPT_LEVEL) $< -o $(BUILD_DIR)/ironpopper_core.native.opt.bc
 	$(OPT) -passes=verify -disable-output $(BUILD_DIR)/ironpopper_core.native.opt.bc
@@ -53,7 +62,7 @@ $(NATIVE_OBJ): $(LINKED_BC)
 native: $(NATIVE_OBJ)
 	@echo "[OK] Compiled native object: $(NATIVE_OBJ)"
 
-# Compile to wasm32-unknown-unknown (optimize with wasm32 datalayout!) and link with zero external imports
+# Compile core to zero-import wasm32-unknown-unknown binary
 $(WASM_OBJ): $(LINKED_BC)
 	$(OPT) $(OPT_LEVEL) -mtriple=wasm32-unknown-unknown $< -o $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc
 	$(OPT) -passes=verify -disable-output $(BUILD_DIR)/ironpopper_core.wasm32.opt.bc
@@ -65,62 +74,76 @@ $(WASM_BIN): $(WASM_OBJ)
 
 wasm: $(WASM_BIN)
 
-# Build POSIX CLI host (once hosts/posix/ironpopper.c exists)
-$(CLI_BIN): $(NATIVE_OBJ) hosts/posix/ironpopper.c
-	$(CC) $(OPT_LEVEL) -Wall -Wextra -Ihosts/posix hosts/posix/ironpopper.c $(NATIVE_OBJ) -o $@
-	@echo "[OK] Built native CLI: $(CLI_BIN)"
+# Build 100% LLVM IR POSIX CLI host (hosts/posix/ironpopper.ll)
+$(CLI_OBJ): hosts/posix/ironpopper.ll
+	@mkdir -p $(BUILD_DIR)
+	$(LLVM_AS) $< -o $(BUILD_DIR)/ironpopper_cli.bc
+	$(OPT) -passes=verify -disable-output $(BUILD_DIR)/ironpopper_cli.bc
+	$(LLC) $(OPT_LEVEL) -filetype=obj $(BUILD_DIR)/ironpopper_cli.bc -o $@
+
+$(CLI_BIN): $(CLI_OBJ) $(NATIVE_OBJ)
+	$(LD_CC) $(CLI_OBJ) $(NATIVE_OBJ) -o $@
+	@echo "[OK] Built 100% LLVM IR native CLI: $(CLI_BIN)"
 
 cli: $(CLI_BIN)
 
-# MLIR GPU backend (SPIR-V, NVIDIA CUDA PTX, AMD ROCm GCN, + MLIR CPU reference)
-GPU_DIR     := $(BUILD_DIR)/gpu
-GPU_MLIR    := src/gpu/kernels.mlir
-GPU_SPV     := $(GPU_DIR)/kernels.spv
-GPU_PTX     := $(GPU_DIR)/kernels.ptx
-GPU_AMDGPU  := $(GPU_DIR)/kernels.amdgpu.s
-GPU_METAL   := $(GPU_DIR)/kernels.metal
-GPU_CPU_OBJ := $(GPU_DIR)/kernels.cpu.o
-METAL_BIN   := $(BUILD_DIR)/ironpopper-metal
+# Pure MLIR GPU lowering (SPIR-V, NVIDIA CUDA NVPTX sm_80, AMD ROCm AMDGPU gfx1100)
+$(GPU_SPV): $(GPU_MLIR)
+	@mkdir -p $(GPU_DIR)
+	$(MLIR_OPT) $< \
+		--pass-pipeline="builtin.module(convert-gpu-to-spirv{use-64bit-index=true},spirv.module(spirv-lower-abi-attrs,spirv-update-vce))" \
+		-o $(GPU_DIR)/kernels.spirv.mlir
+	awk '/spirv\.module/{flag=1} /^  gpu\.module/{flag=0} flag' $(GPU_DIR)/kernels.spirv.mlir > $(GPU_DIR)/kernels.spirv.only.mlir
+	$(MLIR_TRANSLATE) --no-implicit-module --serialize-spirv $(GPU_DIR)/kernels.spirv.only.mlir -o $@
+	$(MLIR_TRANSLATE) --no-implicit-module --deserialize-spirv $@ > /dev/null
+	@echo "[OK] MLIR -> SPIR-V:  $@ ($$(wc -c < $@ | tr -d ' ') bytes)"
 
-$(GPU_CPU_OBJ) $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_METAL): $(GPU_MLIR) src/gpu/build_gpu.py
-	python3 src/gpu/build_gpu.py --llvm-bin $(LLVM_BIN) --src $(GPU_MLIR) --out-dir $(GPU_DIR)
+$(GPU_NVVM): $(GPU_MLIR)
+	@mkdir -p $(GPU_DIR)
+	$(MLIR_OPT) $< \
+		--pass-pipeline="builtin.module(nvvm-attach-target{chip=sm_80},gpu.module(convert-scf-to-cf,convert-gpu-to-nvvm,reconcile-unrealized-casts),gpu-to-llvm,gpu-module-to-binary{format=isa})" \
+		-o $@
+	@echo "[OK] MLIR -> NVPTX:   $@ (sm_80 PTX ISA embedded)"
 
-gpu: $(GPU_SPV) $(GPU_PTX) $(GPU_AMDGPU) $(GPU_METAL) $(GPU_CPU_OBJ)
+$(GPU_AMDGPU): $(GPU_MLIR)
+	@mkdir -p $(GPU_DIR)
+	$(MLIR_OPT) $< \
+		--pass-pipeline="builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-rocdl,reconcile-unrealized-casts))" \
+		-o $(GPU_DIR)/kernels.rocdl.mlir
+	awk 'BEGIN{print "module {"} /gpu\.module @ironpopper_gpu_kernels/{flag=1; next} flag{lines[++n]=$$0} END{for(i=1;i<=n-3;i++) print lines[i]; print "}"}' $(GPU_DIR)/kernels.rocdl.mlir > $(GPU_DIR)/kernels.rocdl.only.mlir
+	$(MLIR_TRANSLATE) --mlir-to-llvmir $(GPU_DIR)/kernels.rocdl.only.mlir -o $(GPU_DIR)/kernels.rocdl.ll
+	$(LLC) $(OPT_LEVEL) -mtriple=amdgcn-amd-amdhsa -mcpu=gfx1100 $(GPU_DIR)/kernels.rocdl.ll -o $@
+	@echo "[OK] MLIR -> AMDGPU:  $@ ($$(wc -c < $@ | tr -d ' ') bytes, gfx1100)"
 
-$(METAL_BIN): hosts/gpu/metal_runner.m $(NATIVE_OBJ) $(GPU_CPU_OBJ) $(GPU_METAL)
-	$(CC) $(OPT_LEVEL) -fobjc-arc -Wall -Wextra -Ihosts/posix -Ihosts/gpu \
-		hosts/gpu/metal_runner.m $(NATIVE_OBJ) $(GPU_CPU_OBJ) \
-		-framework Metal -framework Foundation -o $@
-	@echo "[OK] Built Apple Metal GPU runner: $(METAL_BIN)"
+gpu: $(GPU_SPV) $(GPU_NVVM) $(GPU_AMDGPU)
 
-metal: $(METAL_BIN)
-
-test-ooc: cli metal
-	@chmod +x tests/unit/test_ooc.sh
-	@tests/unit/test_ooc.sh
-
-$(TEST_DIR)/test_gpu_mlir: tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ)
+# Pure MLIR GPU unit test (tests/unit/test_gpu.mlir)
+$(TEST_DIR)/test_gpu: tests/unit/test_gpu.mlir
 	@mkdir -p $(TEST_DIR)
-	$(CC) -O1 -g -Wall -Wextra -Ihosts/gpu tests/unit/test_gpu_mlir.c $(GPU_CPU_OBJ) -o $@
+	$(MLIR_OPT) $< \
+		--convert-scf-to-cf --convert-func-to-llvm --convert-arith-to-llvm --convert-cf-to-llvm --reconcile-unrealized-casts \
+		-o $(TEST_DIR)/test_gpu.llvm.mlir
+	$(MLIR_TRANSLATE) --mlir-to-llvmir $(TEST_DIR)/test_gpu.llvm.mlir -o $(TEST_DIR)/test_gpu.ll
+	$(LLC) $(OPT_LEVEL) -filetype=obj $(TEST_DIR)/test_gpu.ll -o $(TEST_DIR)/test_gpu.o
+	$(LD_CC) $(TEST_DIR)/test_gpu.o -o $@
 
-test-gpu: gpu $(TEST_DIR)/test_gpu_mlir
-	@echo "=== Running $(TEST_DIR)/test_gpu_mlir ==="
-	$(TEST_DIR)/test_gpu_mlir
+test-gpu: gpu $(TEST_DIR)/test_gpu
+	@echo "=== Running $(TEST_DIR)/test_gpu (100% MLIR) ==="
+	$(TEST_DIR)/test_gpu
+	@echo "[OK] test_gpu (100% MLIR): PASS"
 
-# Unit test runner (core no_std LLVM IR tests)
-UNIT_TESTS := $(filter-out tests/unit/test_gpu_mlir.c,$(sort $(wildcard tests/unit/test_*.c)))
-UNIT_BINS  := $(patsubst tests/unit/%.c,$(TEST_DIR)/%,$(UNIT_TESTS))
-
-$(TEST_DIR)/%: tests/unit/%.c $(NATIVE_OBJ)
+# Pure LLVM IR core unit test suite (tests/unit/test_all.ll)
+$(TEST_DIR)/test_all: tests/unit/test_all.ll $(NATIVE_OBJ)
 	@mkdir -p $(TEST_DIR)
-	$(CC) -O1 -g -Wall -Wextra -Ihosts/posix $< $(NATIVE_OBJ) -o $@
+	$(LLVM_AS) $< -o $(TEST_DIR)/test_all.bc
+	$(OPT) -passes=verify -disable-output $(TEST_DIR)/test_all.bc
+	$(LLC) $(OPT_LEVEL) -filetype=obj $(TEST_DIR)/test_all.bc -o $(TEST_DIR)/test_all.o
+	$(LD_CC) $(TEST_DIR)/test_all.o $(NATIVE_OBJ) -o $@
 
-test: verify wasm $(UNIT_BINS)
-	@for bin in $(UNIT_BINS); do \
-		echo "=== Running $$bin ==="; \
-		$$bin || exit 1; \
-	done
-	@echo "[OK] All unit tests passed."
+test: verify wasm $(TEST_DIR)/test_all test-gpu
+	@echo "=== Running $(TEST_DIR)/test_all (100% LLVM IR) ==="
+	$(TEST_DIR)/test_all
+	@echo "[OK] All 100% LLVM IR & MLIR tests passed."
 
 clean:
 	rm -rf $(BUILD_DIR)

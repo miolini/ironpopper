@@ -274,3 +274,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Upgraded `run_ooc_gpu_benchmark` in `hosts/gpu/metal_runner.m` to a **double-buffered ping-pong asynchronous Metal GPU pipeline** overlapping NVMe `pread`/`pwrite` with GPU compute (`207.9 ms` wall / `9.14 ms` GPU compute / **240.5 M exs/s** on 50M examples = 572.2 MB on disk with **70.6 MB Peak RSS**).
 - Added automated `tests/unit/test_ooc.sh` and `make test-ooc` target in `Makefile`, verifying 64 GiB CPU disk arena (1.67 MB RSS), 64 GiB Metal GPU disk arena (8.12 MB RSS), and 572.2 MB async Metal GPU streaming (`100% EXACT`).
 - Verified `make test test-gpu test-ooc` all PASS. Updated `README.md` and `PROGRESS.md`.
+
+### 2026-12-03 — Task 28: 100% Pure LLVM IR & MLIR Cleanup (Zero C/Obj-C/Python/JS/Shell)
+- Ported POSIX CLI host to 100% pure LLVM IR (`hosts/posix/ironpopper.ll`, supporting all Popper flags plus `--arena-gb` / `--disk-arena` sparse `mmap` out-of-core arenas).
+- Ported core unit/integration test suite to 100% pure LLVM IR (`tests/unit/test_all.ll`) and GPU kernel test to 100% pure MLIR (`tests/unit/test_gpu.mlir`).
+- Replaced `src/gpu/build_gpu.py` with direct `mlir-opt` / `mlir-translate` / `llc` rules in `Makefile` (SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`).
+- Removed all 19 non-LLVM/MLIR source files (`*.c`, `*.h`, `*.m`, `*.py`, `*.mjs`, `*.sh`).
+- Verified `make clean && make all test` PASS and live 64 GiB disk-backed CLI execution on `kinship-pi` and `iggp-ultimatium-goal`.

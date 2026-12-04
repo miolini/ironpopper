@@ -133,8 +133,7 @@ Data-parallel ILP workloads — **batch bitset gain scoring** (`ip_gpu_bitset_sc
 | **SPIR-V** (`v1.3`, `GLCompute`) | `build/gpu/kernels.spv` | 8.6 KB | Vulkan, OpenCL, WebGPU, Metal (MoltenVK) |
 | **NVIDIA CUDA PTX** (`sm_80`) | `build/gpu/kernels.ptx` | 19.1 KB | CUDA Driver API (Ampere / Ada / Hopper / Blackwell) |
 | **AMD ROCm AMDGPU** (`gfx1100`) | `build/gpu/kernels.amdgpu.s` | 48.1 KB | ROCm / HIP (RDNA 3 / CDNA) |
-| **Apple Metal** (`Metal 4`) | `build/gpu/kernels.metal` / `build/ironpopper-metal` | 3.8 KB | Apple Silicon M-series Unified Memory GPU |
-| **MLIR CPU Reference** | `build/gpu/kernels.cpu.o` | 2.4 KB | Verified via `tests/unit/test_gpu_mlir.c` |
+| **MLIR GPU Test** | `tests/unit/test_gpu.mlir` | — | Executed directly via `mlir-opt` + `mlir-translate` + `llc` |
 
 ## Benchmarks (Apple M2 Pro: 12-Core CPU + 19-Core Metal 4 GPU)
 
@@ -201,29 +200,19 @@ Run via `python3 benchmarks/bench.py --metal --timeout 45` (includes `Metal.fram
 
 ## Usage
 
+100% of IronPopper's codebase (core solver, POSIX CLI host, GPU compute kernels, and unit tests) is written exclusively in **LLVM IR (`.ll`)** and **MLIR (`.mlir`)** — zero C, Objective-C, Python, JavaScript, or shell scripts.
+
 ```bash
-make test cli wasm                                  # Verify 14 IR modules, run 10 unit tests, build native CLI & WASM
-make test-gpu                                       # Compile MLIR GPU kernels (SPIR-V, PTX, AMDGPU, Metal, CPU ref) & test
-make test-ooc                                       # Verify 64 GiB CPU/GPU disk arenas & double-buffered async Metal OOC stream
-make metal && ./build/ironpopper-metal --bench-kernels  # Benchmark MLIR kernels live on Apple Metal GPU
-python3 benchmarks/bench.py --metal                 # Benchmark Popper vs IronPopper CPU vs Metal GPU
-./build/ironpopper --stats <problem_dir>            # Run native CLI
+make all test                                       # Verify 14 core .ll modules, WASM, CLI (.ll), GPU (.mlir), and tests (.ll/.mlir)
+./build/ironpopper --stats <problem_dir>            # Run 100% LLVM IR native CLI
 ./build/ironpopper --noisy <problem_dir>            # Noisy MDL mode
-./build/ironpopper -j -r --pi --timeout 30 <dir>    # Joiner, recursion, PI, wall-clock timeout
-./build/ironpopper --arena-gb 64 --disk-arena /tmp/ip.bin <dir>         # Out-of-core 64 GiB disk-backed CPU arena
-./build/ironpopper-metal --arena-gb 64 --disk-arena /tmp/ip.bin <dir>   # Out-of-core 64 GiB disk-backed Metal GPU arena
-./build/ironpopper-metal --bench-ooc --ooc-examples 50000000 --gpu-chunk-mb 16  # Stream 572 MB dataset through 16 MB GPU window
-node hosts/wasm/run_wasm.mjs <problem_dir>          # Run zero-import WASM binary
-python3 benchmarks/bench.py                         # Run 10-benchmark head-to-head suite vs Popper
+./build/ironpopper -j -r --pi <dir>                 # Joiner, recursion, predicate invention
+./build/ironpopper --arena-gb 64 --disk-arena /tmp/ip.bin <dir>  # Out-of-core 64 GiB sparse disk-backed mmap arena
 ```
 
 ### Out-of-Core Disk-Backed Mode (Problems Larger Than RAM)
 
-Because IronPopper's `no_std` core allocates 100% of its solver state inside a single caller-provided flat arena, both CPU (`hosts/posix/ironpopper.c`) and Metal GPU (`hosts/gpu/metal_runner.m`) hosts support problems that exceed physical RAM:
-
-- **Zero-copy `mmap` input files**: `exs.pl`, `bk.pl`, and `bias.pl` are mapped read-only (`MAP_PRIVATE`, `MADV_SEQUENTIAL`) with zero heap duplication.
-- **Sparse disk-backed `mmap` arenas (`--disk-arena <path>` / `--arena-gb N`)**: creates an auto-unlinked sparse backing file on SSD/NVMe (`ftruncate` + `MAP_SHARED` + `MADV_RANDOM`) so arenas of **64 GiB+** run with tiny resident RAM (and automatically falls back to disk if `malloc` fails or exceeds `MTLDevice.maxBufferLength`).
-- **Chunked Out-of-Core Metal GPU streaming (`--bench-ooc`, `--gpu-chunk-mb M`)**: streams multi-GB disk datasets via `pread`/`pwrite` with `F_NOCACHE` through a fixed-size Metal GPU staging window so Peak RSS stays strictly bounded by the chunk size (**50,000,000 examples / 572.2 MB on disk evaluated on Apple M2 Pro in 210 ms / 9.28 ms GPU compute with only 46.9 MB Peak RSS**, 100% exact).
+Because IronPopper's `no_std` core allocates 100% of its solver state inside a single caller-provided flat arena, the pure LLVM IR POSIX host ([hosts/posix/ironpopper.ll](hosts/posix/ironpopper.ll)) supports problems exceeding physical RAM via `--disk-arena <path>` / `--arena-gb N` (creating an auto-unlinked sparse `mmap` backing file on SSD/NVMe so arenas of **64 GiB+** transparently page to disk).
 
 ## Project Status & Contributing
 
