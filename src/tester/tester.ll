@@ -1184,7 +1184,41 @@ bi.cont.same:
   ret i1 %ok_b0
 
 do.kb:
-  br i1 %all_b, label %kb.chk, label %ret.false
+  br i1 %all_b, label %kb.chk, label %kb.try.unary
+
+kb.try.unary:
+  ; Support unbound unary KB facts (e.g. empty([]), zero(0), one(1) when defined as facts in bk.pl!)
+  %is_u_kb = icmp eq i32 %ar, 1
+  br i1 %is_u_kb, label %kb.u.init, label %ret.false
+
+kb.u.init:
+  %pinfo_u = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_fc_u = getelementptr inbounds %IpPredInfo, ptr %pinfo_u, i32 0, i32 8
+  %p_fa_u = getelementptr inbounds %IpPredInfo, ptr %pinfo_u, i32 0, i32 10
+  %fc_u = load i32, ptr %p_fc_u, align 4
+  %fa_u = load ptr, ptr %p_fa_u, align 8
+  %p_uv0 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %uv0 = load i32, ptr %p_uv0, align 4
+  %uv0_b = shl i32 1, %uv0
+  %nbm_u = or i32 %bm, %uv0_b
+  %p_ue0 = getelementptr inbounds i32, ptr %env, i32 %uv0
+  br label %kb.u.loop
+
+kb.u.loop:
+  %ui = phi i32 [ 0, %kb.u.init ], [ %ui.next, %kb.u.step ]
+  %umore = icmp slt i32 %ui, %fc_u
+  br i1 %umore, label %kb.u.try, label %ret.false
+
+kb.u.try:
+  %p_uf = getelementptr inbounds i32, ptr %fa_u, i32 %ui
+  %uf_val = load i32, ptr %p_uf, align 4
+  store i32 %uf_val, ptr %p_ue0, align 4
+  %ok_u = call i1 @eval_func_body(ptr %kb, ptr %prog, ptr %rc, ptr %env, i32 %nbm_u, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_u, label %ret.true, label %kb.u.step
+
+kb.u.step:
+  %ui.next = add i32 %ui, 1
+  br label %kb.u.loop
 
 kb.chk:
   %hf = call i1 @ip_kb_has_fact(ptr %kb, i32 %pid, ptr %gargs)
@@ -1212,30 +1246,68 @@ entry:
   br i1 %stop_fn, label %ret.false, label %chk.cyc
 
 chk.cyc:
-  ; Cycle check on (pred_id, in_args[0]) when arg0 is bound
-  %b0_c = and i32 %in_bmask, 1
-  %has_a0_c = icmp ne i32 %b0_c, 0
-  br i1 %has_a0_c, label %cyc.go, label %init
+  ; Build normalized frame key: args[k] = in_args[k] if bound else -1, then check cycle against stack[0..depth-1]
+  %ckey = alloca [8 x i32], align 4
+  br label %ckey.loop
 
-cyc.go:
-  %a0_c = load i32, ptr %in_args, align 4
-  br label %cyc.loop
+ckey.loop:
+  %ck_i = phi i32 [ 0, %chk.cyc ], [ %ck_i.next, %ckey.step ]
+  %ck_more = icmp slt i32 %ck_i, %arity
+  br i1 %ck_more, label %ckey.body, label %cyc.loop
+
+ckey.body:
+  %ck_bit = shl i32 1, %ck_i
+  %ck_isb = and i32 %in_bmask, %ck_bit
+  %ck_has = icmp ne i32 %ck_isb, 0
+  br i1 %ck_has, label %ckey.ld, label %ckey.neg
+
+ckey.ld:
+  %p_ck_ia = getelementptr inbounds i32, ptr %in_args, i32 %ck_i
+  %ck_v = load i32, ptr %p_ck_ia, align 4
+  br label %ckey.step
+
+ckey.neg:
+  br label %ckey.step
+
+ckey.step:
+  %ck_val = phi i32 [ %ck_v, %ckey.ld ], [ -1, %ckey.neg ]
+  %p_ck_dst = getelementptr inbounds [8 x i32], ptr %ckey, i32 0, i32 %ck_i
+  store i32 %ck_val, ptr %p_ck_dst, align 4
+  %ck_i.next = add i32 %ck_i, 1
+  br label %ckey.loop
 
 cyc.loop:
-  %ci = phi i32 [ 0, %cyc.go ], [ %ci.next, %cyc.step ]
+  %ci = phi i32 [ 0, %ckey.loop ], [ %ci.next, %cyc.step ]
   %cyc_more = icmp slt i32 %ci, %depth
   br i1 %cyc_more, label %cyc.chk, label %cyc.push
 
 cyc.chk:
   %cfr = getelementptr inbounds %IpCallFrame, ptr %stack, i32 %ci
   %cf_p = getelementptr inbounds %IpCallFrame, ptr %cfr, i32 0, i32 0
-  %cf_a0 = getelementptr inbounds %IpCallFrame, ptr %cfr, i32 0, i32 2, i32 0
+  %cf_ar = getelementptr inbounds %IpCallFrame, ptr %cfr, i32 0, i32 1
   %cfp_v = load i32, ptr %cf_p, align 4
-  %cfa_v = load i32, ptr %cf_a0, align 4
+  %cfar_v = load i32, ptr %cf_ar, align 4
   %mp_c = icmp eq i32 %cfp_v, %pred_id
-  %ma_c = icmp eq i32 %cfa_v, %a0_c
-  %hit_c = and i1 %mp_c, %ma_c
-  br i1 %hit_c, label %ret.false, label %cyc.step
+  %mar_c = icmp eq i32 %cfar_v, %arity
+  %mhdr = and i1 %mp_c, %mar_c
+  br i1 %mhdr, label %cyc.args.loop, label %cyc.step
+
+cyc.args.loop:
+  %cak = phi i32 [ 0, %cyc.chk ], [ %cak.next, %cyc.args.step ]
+  %cak_more = icmp slt i32 %cak, %arity
+  br i1 %cak_more, label %cyc.args.cmp, label %ret.false
+
+cyc.args.cmp:
+  %p_ca_f = getelementptr inbounds %IpCallFrame, ptr %cfr, i32 0, i32 2, i32 %cak
+  %p_ca_k = getelementptr inbounds [8 x i32], ptr %ckey, i32 0, i32 %cak
+  %ca_fv = load i32, ptr %p_ca_f, align 4
+  %ca_kv = load i32, ptr %p_ca_k, align 4
+  %ca_eq = icmp eq i32 %ca_fv, %ca_kv
+  br i1 %ca_eq, label %cyc.args.step, label %cyc.step
+
+cyc.args.step:
+  %cak.next = add i32 %cak, 1
+  br label %cyc.args.loop
 
 cyc.step:
   %ci.next = add i32 %ci, 1
@@ -1245,15 +1317,25 @@ cyc.push:
   %nfr = getelementptr inbounds %IpCallFrame, ptr %stack, i32 %depth
   %nf0 = getelementptr inbounds %IpCallFrame, ptr %nfr, i32 0, i32 0
   %nf1 = getelementptr inbounds %IpCallFrame, ptr %nfr, i32 0, i32 1
-  %nf2 = getelementptr inbounds %IpCallFrame, ptr %nfr, i32 0, i32 2, i32 0
   store i32 %pred_id, ptr %nf0, align 4
-  store i32 1, ptr %nf1, align 4
-  store i32 %a0_c, ptr %nf2, align 4
-  br label %init
+  store i32 %arity, ptr %nf1, align 4
+  br label %cpush.loop
+
+cpush.loop:
+  %cpk = phi i32 [ 0, %cyc.push ], [ %cpk.next, %cpush.step ]
+  %cpk_m = icmp slt i32 %cpk, %arity
+  br i1 %cpk_m, label %cpush.step, label %init
+
+cpush.step:
+  %p_cp_s = getelementptr inbounds [8 x i32], ptr %ckey, i32 0, i32 %cpk
+  %p_cp_d = getelementptr inbounds %IpCallFrame, ptr %nfr, i32 0, i32 2, i32 %cpk
+  %cp_v = load i32, ptr %p_cp_s, align 4
+  store i32 %cp_v, ptr %p_cp_d, align 4
+  %cpk.next = add i32 %cpk, 1
+  br label %cpush.loop
 
 init:
-  %eff_depth = phi i32 [ %depth, %chk.cyc ], [ %depth, %cyc.push ]
-  %next_depth = add i32 %eff_depth, 1
+  %next_depth = add i32 %depth, 1
   %p_nr = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
   %nr = load i32, ptr %p_nr, align 4
   %p_cls = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0

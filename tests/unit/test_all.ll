@@ -63,7 +63,7 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 
 define i32 @main() {
 entry:
-  %mem = call ptr @malloc(i64 4194304) ; 4 MiB arena
+  %mem = call ptr @malloc(i64 16777216) ; 16 MiB arena
   %out = call ptr @malloc(i64 65536)
   %set = alloca %IpSettings, align 8
   %res = alloca %IpResult, align 8
@@ -184,7 +184,7 @@ t.droplast:
   call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
   call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
   %rc_dl = call i32 @ip_solve(ptr @dl_exs, i64 113, ptr @rb_bk, i64 1, ptr @dl_bias, i64 400,
-                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+                              ptr %set, ptr %mem, i64 16777216, ptr %out, i64 65536, ptr %res)
   %tp5 = load i32, ptr %p_tp1, align 4
   %fp5 = load i32, ptr %p_fp1, align 4
   %sz5 = load i32, ptr %p_sz1, align 4

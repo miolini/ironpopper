@@ -302,3 +302,16 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `synthesis-reverse`: **100% Precision & Recall** (`TP:4/4 TN:5/5 FP:0 Size:9`).
   - `zendo2` (`-j`): **100% Precision & Recall** (`TP:100/100 TN:100/100 FP:0 Size:14`); `zendo3` (`-j`): **100% Precision & Recall** (`TP:50/50 TN:50/50 FP:0 Size:19`); `iggp-farming-next-has-arson`: **100% Precision & Recall** (`TP:125/125 TN:875/875 FP:0 Size:14`).
   - Added `droplast` regression test to `tests/unit/test_all.ll`; `make clean && make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 70,106 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-03 — Task 30: Multi-Arg Recursive Cycle Detection, Unary KB Fact Binding & 2-Recursive Pair Search (10/10 `synthesis-*` Parity)
+- **Multi-Argument Functional Recursion & Unary KB Fact Binding (`src/tester/tester.ll`)**:
+  - Upgraded `@eval_func_pred` cycle detection from checking only `in_args[0]` to comparing the full normalized bound-argument tuple `(pred_id, arity, in_args[k] if bound else -1)`, fixing false cycle aborts when arg0 is invariant and arg1 decreases (`synthesis-dropk`: `f(V0, V4, V3)`).
+  - Added unbound unary KB fact binding (`kb.try.unary`) in `@eval_func_body` so ground 1-fact base predicates (`empty([])` in `synthesis-filter/bk.pl` and `synthesis-reverse/bk.pl`) bind outputs at arbitrary recursion depth.
+- **Auto-Growing Recursive Store & Coverage-Deduped 2-Recursive Pair Search (`src/gen/rec_search.ll`, `src/loop/loop.ll`)**:
+  - Made `%IpRecState` start compact (`base_cap = 32`, `rec_cap = 64`) and auto-grow 2x in the arena (up to `1024` bases / `8192` recs); enabled `nb <= 5` recursive candidate capture and guarded `is_cons` specialization pruning on `is_rec && tp == 0`.
+  - Added fast pair-size lower-bound pruning in Phase 1 and coverage-bitmask-deduplicated 2-recursive pair search (`{b, r_a, r_b}`) across all bases in Phase 3.
+- **Verified 10/10 Upstream Popper `synthesis-*` Benchmark Parity (100% Precision & 100% Recall)**:
+  - `synthesis-dropk`: `TP:10/10 TN:10/10 FP:0 Size:7` (exact Popper solution).
+  - `synthesis-filter`: `TP:5/5 TN:5/5 FP:0 Size:14` (exact 3-clause Popper solution).
+  - `synthesis-reverse`: improved from `Size:9` to exact optimal `Size:8` (`TP:4/4 TN:5/5 FP:0`).
+  - `synthesis-droplast` (`Size:8`), `robots-recursion` (`Size:6`), `andersen` (`Size:11`), and `make all test` (14 `no_std` `.ll` modules, zero-import `wasm32` 71,631 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`) all PASS.

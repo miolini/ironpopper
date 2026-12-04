@@ -43,7 +43,7 @@
 
 %IpCandRule = type { %IpClause, i32, i32, i32, i32, ptr, ptr }
 %IpCombiner = type { ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, [64 x i32] }
-%IpRecState = type { ptr, i32, i32, ptr, i32, i32 }
+%IpRecState = type { ptr, i32, i32, ptr, i32, i32, ptr }
 %IpJoiner   = type { ptr, ptr, i32, i32, i32, i32, i32, i32 }
 
 %IpSettings = type {
@@ -707,7 +707,7 @@ noiseless.branch:
   ; in rec_state so joint search can pair them with clean individual bases!
   %rec_mode = icmp ne i32 %allow_rec, 0
   %rs_ge2_u = icmp sge i32 %nb, 2
-  %rs_le3_u = icmp sle i32 %nb, 4
+  %rs_le3_u = icmp sle i32 %nb, 5
   %rs_rec_u0 = and i1 %rec_mode, %is_rec
   %rs_rec_u1 = and i1 %rs_ge2_u, %rs_le3_u
   %rs_rec_u = and i1 %rs_rec_u0, %rs_rec_u1
@@ -795,7 +795,11 @@ nl.after.recpool:
   %is_subsumed = call i1 @ip_combiner_is_subsumed(ptr %comb, ptr %tmp_pbs, i32 %rsize)
   %no_rec_mode = icmp eq i32 %allow_rec, 0
   %prune_ztp = and i1 %zero_tp, %no_rec_mode
-  %learn_spec0 = or i1 %prune_ztp, %is_cons
+  %not_rec_pr = xor i1 %is_rec, true
+  %has_tp_pr = icmp sgt i32 %tp, 0
+  %can_prune_cons = or i1 %not_rec_pr, %has_tp_pr
+  %prune_cons = and i1 %is_cons, %can_prune_cons
+  %learn_spec0 = or i1 %prune_ztp, %prune_cons
   %learn_spec = or i1 %learn_spec0, %is_subsumed
   br i1 %learn_spec, label %nl.add.ng, label %nl.try.joiner
 
