@@ -90,8 +90,13 @@ cli: $(CLI_BIN)
 # Pure MLIR GPU lowering (SPIR-V, NVIDIA CUDA NVPTX sm_80, AMD ROCm AMDGPU gfx1100)
 $(GPU_SPV): $(GPU_MLIR)
 	@mkdir -p $(GPU_DIR)
-	$(MLIR_OPT) $< \
-		--pass-pipeline="builtin.module(convert-gpu-to-spirv{use-64bit-index=true},spirv.module(spirv-lower-abi-attrs,spirv-update-vce))" \
+	awk ' \
+		/workgroup\(%sm_uncov/ { print "    ) kernel attributes {"; getline; print; getline; print; print "      %sm_uncov = memref.alloc() : memref<256xi64, 3>"; next } \
+		/workgroup\(/ { print "    ) kernel attributes {"; getline; getline; getline; getline; getline; print; getline; print; print "      %sm_pm = memref.alloc() : memref<256xi64, 3>"; print "      %sm_hv = memref.alloc() : memref<256xi64, 3>"; print "      %sm_nb = memref.alloc() : memref<256xi32, 3>"; next } \
+		{ print } \
+	' $< > $(GPU_DIR)/kernels.spv.in.mlir
+	$(MLIR_OPT) $(GPU_DIR)/kernels.spv.in.mlir \
+		--pass-pipeline="builtin.module(canonicalize,cse,gpu.module(gpu.func(map-memref-spirv-storage-class)),convert-math-to-spirv,convert-gpu-to-spirv{use-64bit-index=true},spirv.module(spirv-lower-abi-attrs,spirv-update-vce,canonicalize,cse))" \
 		-o $(GPU_DIR)/kernels.spirv.mlir
 	awk '/spirv\.module/{flag=1} /^  gpu\.module/{flag=0} flag' $(GPU_DIR)/kernels.spirv.mlir > $(GPU_DIR)/kernels.spirv.only.mlir
 	$(MLIR_TRANSLATE) --no-implicit-module --serialize-spirv $(GPU_DIR)/kernels.spirv.only.mlir -o $@
@@ -101,19 +106,20 @@ $(GPU_SPV): $(GPU_MLIR)
 $(GPU_NVVM): $(GPU_MLIR)
 	@mkdir -p $(GPU_DIR)
 	$(MLIR_OPT) $< \
-		--pass-pipeline="builtin.module(nvvm-attach-target{chip=sm_80},gpu.module(convert-scf-to-cf,convert-gpu-to-nvvm,reconcile-unrealized-casts),gpu-to-llvm,gpu-module-to-binary{format=isa})" \
+		--pass-pipeline="builtin.module(canonicalize,cse,nvvm-attach-target{chip=sm_80 O=3},gpu.module(canonicalize,cse,loop-invariant-code-motion,convert-scf-to-cf,convert-math-to-llvm,convert-gpu-to-nvvm,reconcile-unrealized-casts,llvm-optimize-for-nvvm-target),gpu-to-llvm,gpu-module-to-binary{format=isa})" \
 		-o $@
-	@echo "[OK] MLIR -> NVPTX:   $@ (sm_80 PTX ISA embedded)"
+	@echo "[OK] MLIR -> NVPTX:   $@ (sm_80 PTX ISA embedded, -O3)"
 
 $(GPU_AMDGPU): $(GPU_MLIR)
 	@mkdir -p $(GPU_DIR)
 	$(MLIR_OPT) $< \
-		--pass-pipeline="builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-rocdl,reconcile-unrealized-casts))" \
+		--pass-pipeline="builtin.module(canonicalize,cse,gpu.module(canonicalize,cse,loop-invariant-code-motion,convert-scf-to-cf,convert-math-to-llvm,convert-gpu-to-rocdl,reconcile-unrealized-casts))" \
 		-o $(GPU_DIR)/kernels.rocdl.mlir
 	awk 'BEGIN{print "module {"} /gpu\.module @ironpopper_gpu_kernels/{flag=1; next} flag{lines[++n]=$$0} END{for(i=1;i<=n-3;i++) print lines[i]; print "}"}' $(GPU_DIR)/kernels.rocdl.mlir > $(GPU_DIR)/kernels.rocdl.only.mlir
 	$(MLIR_TRANSLATE) --mlir-to-llvmir $(GPU_DIR)/kernels.rocdl.only.mlir -o $(GPU_DIR)/kernels.rocdl.ll
-	$(LLC) $(OPT_LEVEL) -mtriple=amdgcn-amd-amdhsa -mcpu=gfx1100 $(GPU_DIR)/kernels.rocdl.ll -o $@
-	@echo "[OK] MLIR -> AMDGPU:  $@ ($$(wc -c < $@ | tr -d ' ') bytes, gfx1100)"
+	$(OPT) -O3 $(GPU_DIR)/kernels.rocdl.ll -o $(GPU_DIR)/kernels.rocdl.opt.bc
+	$(LLC) -O3 -mtriple=amdgcn-amd-amdhsa -mcpu=gfx1100 $(GPU_DIR)/kernels.rocdl.opt.bc -o $@
+	@echo "[OK] MLIR -> AMDGPU:  $@ ($$(wc -c < $@ | tr -d ' ') bytes, gfx1100, -O3)"
 
 gpu: $(GPU_SPV) $(GPU_NVVM) $(GPU_AMDGPU)
 
@@ -121,7 +127,7 @@ gpu: $(GPU_SPV) $(GPU_NVVM) $(GPU_AMDGPU)
 $(TEST_DIR)/test_gpu: tests/unit/test_gpu.mlir
 	@mkdir -p $(TEST_DIR)
 	$(MLIR_OPT) $< \
-		--convert-scf-to-cf --convert-func-to-llvm --convert-arith-to-llvm --convert-cf-to-llvm --reconcile-unrealized-casts \
+		--convert-scf-to-cf --convert-math-to-llvm --convert-func-to-llvm --convert-arith-to-llvm --convert-cf-to-llvm --reconcile-unrealized-casts \
 		-o $(TEST_DIR)/test_gpu.llvm.mlir
 	$(MLIR_TRANSLATE) --mlir-to-llvmir $(TEST_DIR)/test_gpu.llvm.mlir -o $(TEST_DIR)/test_gpu.ll
 	$(LLC) $(OPT_LEVEL) -filetype=obj $(TEST_DIR)/test_gpu.ll -o $(TEST_DIR)/test_gpu.o

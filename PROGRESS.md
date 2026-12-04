@@ -430,3 +430,19 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added BSD-2-Clause `LICENSE` (Copyright 2026 miolini).
 - Redesigned `README.md` with shields.io badges, jump navigation, highlights, architecture diagram, quick start, 51/51 parity & advanced features tables, 8-target footprint, benchmarks, repository layout, and license section.
 - Created public GitHub repository `miolini/ironpopper` via `gh` and pushed `main`.
+
+### 2026-12-04 — Task 47: MLIR GPU Performance Optimization Pass (`kernels.mlir`, `Makefile`, `test_gpu.mlir`)
+- **Workgroup Size 256 & Hardware Popcount (`src/gpu/kernels.mlir`)**:
+  - Raised `workgroup_size` from `64` to `256` across all 3 kernels for full warp/wave occupancy.
+  - Replaced 28-instruction SWAR popcount with native `math.ctpop` (~14x fewer ALU ops per 64-bit word), lowering to hardware `OpBitCount` (SPIR-V), `popc.b32` (NVPTX `sm_80`), and `v_bcnt_u32_b32` (AMDGPU `gfx1100`).
+- **Shared-Memory Tiling, 4x Unrolling, Early-Exit & Fast Path**:
+  - Kernel 1 (`ip_gpu_bitset_score_batch`): cooperative workgroup shared-memory caching of `uncovered_pos` + 4x unrolled inner loops with scalar tails.
+  - Kernel 2 (`ip_gpu_nogood_filter_batch`): 256-entry cooperative shared-memory tiled nogood cache (256x less global bandwidth), fused bitmask check `((npm & ~cpm) | (nhv & ~chv)) == 0`, and early-exit `scf.while`.
+  - Kernel 3 (`ip_gpu_batch_eval_facts`): register-cached arity-2 fast path with unrolled FNV-1a and zero redundant global `ex_args` reloads on hash collisions.
+- **MLIR/LLVM Optimization Pipelines (`Makefile`)**:
+  - Added `canonicalize`, `cse`, `loop-invariant-code-motion`, `convert-math-to-spirv` / `convert-math-to-llvm`, `llvm-optimize-for-nvvm-target`, and `-O3` codegen for NVPTX and AMDGPU.
+- **Verified Generated GPU ISA & Tests**:
+  - SPIR-V (`13,412 B`): `BitCount=20`, `Workgroup=45`, `ControlBarrier=3`.
+  - NVPTX (`sm_80`, `-O3`): `popc.b32=20`, `ld/st.shared=10`, `bar.sync=3`, `malloc=0`.
+  - AMDGPU (`gfx1100`, `-O3`, `57,414 B`): `v_bcnt_u32_b32=22`, `ds_load/store=8`, `s_barrier=3`, `malloc=0`.
+  - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32`, `test_gpu.mlir`, 17/17 `test_all.ll`).

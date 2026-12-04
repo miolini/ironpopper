@@ -188,14 +188,14 @@ All 14 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile c
 
 ### Portable GPU Compute Backends via MLIR ([`src/gpu/kernels.mlir`](src/gpu/kernels.mlir))
 
-Data-parallel ILP kernels — **batch bitset gain scoring** (`ip_gpu_bitset_score_batch`), **parallel LFF nogood signature screening** (`ip_gpu_nogood_filter_batch`), and **hash-indexed ground-example evaluation** (`ip_gpu_batch_eval_facts`) — compile via `mlir-opt` / `mlir-translate` / `llc` from a single MLIR source to:
+Data-parallel ILP kernels — **batch bitset gain scoring** (`ip_gpu_bitset_score_batch`: workgroup size 256, 4x unrolled loops, hardware `math.ctpop`, shared-memory `uncovered_pos` cache), **parallel LFF nogood signature screening** (`ip_gpu_nogood_filter_batch`: 256-entry shared-memory tiled nogood cache, fused bitmask test, early-exit `scf.while`), and **hash-indexed ground-example evaluation** (`ip_gpu_batch_eval_facts`: register-cached arity-2 fast path with unrolled FNV-1a) — compile via `mlir-opt` / `mlir-translate` / `llc` (`-O3`) from a single MLIR source to:
 
-| GPU Backend | Artifact | Size | Runtime Ecosystem |
-| :--- | :--- | :---: | :--- |
-| **SPIR-V** (`v1.3`, `GLCompute`) | `build/gpu/kernels.spv` | 8.6 KB | Vulkan, OpenCL, WebGPU, Metal (MoltenVK) |
-| **NVIDIA CUDA PTX** (`sm_80`) | `build/gpu/kernels.nvvm.mlir` | Embedded ISA | CUDA Driver API (Ampere / Ada / Hopper / Blackwell) |
-| **AMD ROCm AMDGPU** (`gfx1100`) | `build/gpu/kernels.amdgpu.s` | 48.1 KB | ROCm / HIP (RDNA 3 / CDNA) |
-| **MLIR GPU Execution Test** | [`tests/unit/test_gpu.mlir`](tests/unit/test_gpu.mlir) | — | Executed directly via `make test` |
+| GPU Backend | Artifact | Verified Hardware ISA | Runtime Ecosystem |
+| :--- | :--- | :--- | :--- |
+| **SPIR-V** (`v1.3`, `GLCompute`) | `build/gpu/kernels.spv` (13.4 KB) | `OpBitCount`, `Workgroup` shared mem, `ControlBarrier` | Vulkan, OpenCL, WebGPU, Metal (MoltenVK) |
+| **NVIDIA CUDA PTX** (`sm_80`, `-O3`) | `build/gpu/kernels.nvvm.mlir` | `popc.b32`, `ld/st.shared`, `bar.sync`, 0 `malloc` | CUDA Driver API (Ampere / Ada / Hopper / Blackwell) |
+| **AMD ROCm AMDGPU** (`gfx1100`, `-O3`) | `build/gpu/kernels.amdgpu.s` (57.4 KB) | `v_bcnt_u32_b32`, `ds_load/store` LDS, `s_barrier`, 0 `malloc` | ROCm / HIP (RDNA 3 / CDNA) |
+| **MLIR GPU Execution Test** | [`tests/unit/test_gpu.mlir`](tests/unit/test_gpu.mlir) | Hardware `math.ctpop` + fused nogood bitmask | Executed directly via `make test` |
 
 ---
 

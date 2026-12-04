@@ -51,14 +51,14 @@ module {
     %lo = arith.trunci %both : i64 to i32
     %hi64 = arith.shrui %both, %c32_i64 : i64
     %hi = arith.trunci %hi64 : i64 to i32
-    %plo = func.call @popcnt32(%lo) : (i32) -> i32
-    %phi = func.call @popcnt32(%hi) : (i32) -> i32
+    %plo = math.ctpop %lo : i32
+    %phi = math.ctpop %hi : i32
     %tp = arith.addi %plo, %phi : i32
     %c4_i32 = arith.constant 4 : i32
     %ok1 = arith.cmpi eq, %tp, %c4_i32 : i32
 
-    // 2. Verify nogood signature screening:
-    //    cand_pm = 0x07, cand_hv = 0x30, ng_pm = 0x03, ng_hv = 0x20 => hit == true
+    // 2. Verify fused nogood signature screening:
+    //    ((ng_pm & ~cand_pm) | (ng_hv & ~cand_hv)) == 0
     %cpm = arith.constant 7 : i64
     %chv = arith.constant 48 : i64
     %npm = arith.constant 3 : i64
@@ -67,9 +67,8 @@ module {
     %not_chv = arith.xori %chv, %neg1_i64 : i64
     %pdiff = arith.andi %npm, %not_cpm : i64
     %hdiff = arith.andi %nhv, %not_chv : i64
-    %pm_ok = arith.cmpi eq, %pdiff, %c0_i64 : i64
-    %hv_ok = arith.cmpi eq, %hdiff, %c0_i64 : i64
-    %ok2 = arith.andi %pm_ok, %hv_ok : i1
+    %diff = arith.ori %pdiff, %hdiff : i64
+    %ok2 = arith.cmpi eq, %diff, %c0_i64 : i64
 
     // 3. Verify FNV-1a 64-bit tuple hash determinism (10, 20)
     %fnv_off = arith.constant -3750763034362895579 : i64
