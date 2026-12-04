@@ -157,6 +157,8 @@ init:
   %cl_sz = ptrtoint ptr %cl_sz_p to i64
 
   %work = alloca [32 x %IpClause], align 8
+  %pair = alloca [2 x %IpClause], align 8
+  %tmp_work = alloca [32 x %IpClause], align 8
   %prog = alloca %IpProgram, align 8
   %tres = alloca %IpTestResult, align 8
   %p_tpbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 6
@@ -193,8 +195,7 @@ b.loop:
 
 b.test:
   %bc = getelementptr inbounds %IpClause, ptr %bases, i32 %bi
-  ; Test pair {r, bc} in work[0..1] (temporarily at work[wcnt] if we want, or test pair in work_pair)
-  %pair = alloca [2 x %IpClause], align 8
+  ; Test pair {r, bc} in %pair
   call void @llvm.memcpy.p0.p0.i64(ptr %pair, ptr %rc, i64 %cl_sz, i1 false)
   %pair1 = getelementptr inbounds [2 x %IpClause], ptr %pair, i32 0, i32 1
   call void @llvm.memcpy.p0.p0.i64(ptr %pair1, ptr %bc, i64 %cl_sz, i1 false)
@@ -265,7 +266,6 @@ test.multi:
 
 save.multi:
   ; Greedily drop any redundant base clause work[1..wcnt-1] while keeping tp == npos && fp == 0!
-  %tmp_work = alloca [32 x %IpClause], align 8
   br label %sm.drop.loop
 
 sm.drop.loop:

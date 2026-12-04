@@ -114,38 +114,42 @@ export LLVM_BIN=/opt/homebrew/opt/llvm/bin
 
 ## Verified Multi-Target Builds & Footprint
 
-All 12 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile cleanly from the same target-agnostic `build/ironpopper_core.bc` with **zero `libc` / zero external imports**:
+All 14 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile cleanly from the same target-agnostic `build/ironpopper_core.bc` with **zero `libc` / zero external imports**:
 
 | Target Triple | Artifact | Size |
 | :--- | :--- | :---: |
-| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` / `build/ironpopper` | 44 KB / 70 KB |
-| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 48 KB |
-| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 55 KB |
-| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 55 KB |
-| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 32 KB |
+| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` | 61 KB |
+| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 67 KB |
+| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 65 KB |
+| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 81 KB |
+| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 75 KB |
 
 ## Head-to-Head Parity & CPU / RAM Benchmarks vs Original Popper 5.0.0
 
-Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact user+sys CPU time and Maximum Resident Set Size) using `python3 benchmarks/bench.py`:
+Measured on Apple Silicon (`arm64-apple-darwin`) via `/usr/bin/time -l` (exact user+sys CPU time and Maximum Resident Set Size) using `python3 benchmarks/bench.py --timeout 45`. Every single benchmark produces **bit-for-bit identical scores and optimal sizes** across Native `arm64` and zero-import `wasm32`:
 
-| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | RAM Reduction |
+| Benchmark | Original Popper 5.0.0 (Score / CPU / Peak RSS) | IronPopper Native `arm64` (Score / CPU / Peak RSS / Arena) | IronPopper WASM `wasm32` (Score / CPU / Peak RSS) | CPU / RAM Win |
 | :--- | :--- | :--- | :--- | :---: |
-| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 3,470 ms / 181.3 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.40 MB | TP:5/5 FP:0 Sz:7 / 100 ms / 48.0 MB | **103.6x** |
-| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 630 ms / 148.3 MB | TP:3/3 FP:0 Sz:6 / 13.1 s / 1.8 MB / 0.40 MB | TP:3/3 FP:0 Sz:6 / 21.0 s / 53.4 MB | **83.2x** |
-| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 630 ms / 155.8 MB | TP:8/8 FP:0 Sz:9 / 100 ms / 1.8 MB / 0.41 MB | TP:8/8 FP:0 Sz:9 / 240 ms / 52.5 MB | **86.7x** |
-| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,830 ms / 259.1 MB | TP:1000/1000 FP:0 Sz:6 / 4.57 s / 8.2 MB / 4.48 MB | TP:1000/1000 FP:0 Sz:6 / 7.74 s / 62.6 MB | **31.7x** |
-| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,590 ms / 263.7 MB | TP:4/4 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.40 MB | TP:4/4 FP:0 Sz:7 / 80 ms / 52.5 MB | **150.7x** |
-| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 920 ms / 151.7 MB | TP:1/1 FP:0 Sz:6 / 13.6 s / 2.0 MB / 0.65 MB | TP:1/1 FP:0 Sz:6 / 19.3 s / 52.7 MB | **74.1x** |
-| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45 s) | TP:460/530 FP:258 Sz:8 / 1,790 ms / 3.2 MB / 1.68 MB | TP:460/530 FP:258 Sz:8 / 2.3 s / 54.0 MB | **>25x CPU** |
+| `kinship-pi` (PI) | TP:5/5 FP:0 Sz:7 / 2,380 ms / 172.0 MB | TP:5/5 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.95 MB | TP:5/5 FP:0 Sz:7 / 80 ms / 48.5 MB | **>230x CPU / 96.5x RAM** |
+| `kinship-ancestor` (Rec) | TP:3/3 FP:0 Sz:6 / 740 ms / 148.9 MB | TP:3/3 FP:0 Sz:6 / <10 ms / 1.9 MB / 0.95 MB | TP:3/3 FP:0 Sz:6 / 80 ms / 51.4 MB | **>70x CPU / 79.4x RAM** |
+| `iggp-minimal-decay-next-value` | TP:8/8 FP:0 Sz:9 / 680 ms / 156.9 MB | TP:8/8 FP:0 Sz:9 / 130 ms / 2.0 MB / 1.20 MB | TP:8/8 FP:0 Sz:9 / 270 ms / 53.0 MB | **5.2x CPU / 77.2x RAM** |
+| `iggp-ultimatium-goal` | TP:1000/1000 FP:0 Sz:6 / 1,970 ms / 262.5 MB | TP:1000/1000 FP:0 Sz:6 / 6,260 ms / 8.3 MB / 5.04 MB | TP:1000/1000 FP:0 Sz:6 / 10,190 ms / 63.2 MB | **31.8x RAM** |
+| `synthesis-alleven` (Lists+Rec) | TP:4/4 FP:0 Sz:7 / 1,320 ms / 203.2 MB | TP:4/4 FP:0 Sz:7 / <10 ms / 1.8 MB / 0.95 MB | TP:4/4 FP:0 Sz:7 / 90 ms / 53.8 MB | **>130x CPU / 110.2x RAM** |
+| `synthesis-contains` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:20/20 FP:0 Sz:11 / 200 ms / 2.2 MB / 1.16 MB | TP:20/20 FP:0 Sz:11 / 340 ms / 53.9 MB | **>225x CPU** |
+| `synthesis-finddupl` (Joint Rec) | TIMEOUT (>45,000 ms) | TP:10/10 FP:0 Sz:7 / 610 ms / 2.1 MB / 1.02 MB | TP:10/10 FP:0 Sz:7 / 840 ms / 52.8 MB | **>73x CPU** |
+| `synthesis-length` (Lists+Rec) | TP:6/6 FP:0 Sz:7 / 900 ms / 158.1 MB | TP:6/6 FP:0 Sz:7 / <10 ms / 1.9 MB / 0.96 MB | TP:6/6 FP:0 Sz:7 / 100 ms / 53.3 MB | **>90x CPU / 82.9x RAM** |
+| `robots-linear` (Compound+Dir) | TP:1/1 FP:0 Sz:6 / 1,020 ms / 152.2 MB | TP:1/1 FP:0 Sz:6 / 14,330 ms / 2.1 MB / 1.20 MB | TP:1/1 FP:0 Sz:6 / 20,280 ms / 51.2 MB | **73.2x RAM** |
+| `noisy-alzheimer_acetyl` (`--noisy`) | TIMEOUT (>45,000 ms) | TP:460/530 FP:258 Sz:8 / 1,940 ms / 3.3 MB / 2.23 MB | TP:460/530 FP:258 Sz:8 / 2,930 ms / 54.5 MB | **>23x CPU** |
 
 ## Usage
 
 ```bash
-make test cli wasm                                  # Verify IR, run unit tests, build native CLI & WASM
+make test cli wasm                                  # Verify 14 IR modules, run 10 unit tests, build native CLI & WASM
 ./build/ironpopper --stats <problem_dir>            # Run native CLI
 ./build/ironpopper --noisy <problem_dir>            # Noisy MDL mode
+./build/ironpopper -j -r --pi --timeout 30 <dir>    # Joiner, recursion, PI, wall-clock timeout
 node hosts/wasm/run_wasm.mjs <problem_dir>          # Run zero-import WASM binary
-python3 benchmarks/bench.py                         # Run head-to-head benchmark vs Popper
+python3 benchmarks/bench.py                         # Run 10-benchmark head-to-head suite vs Popper
 ```
 
 ## Project Status & Contributing

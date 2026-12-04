@@ -78,7 +78,12 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Wired `-j` / `--joiner` into `src/loop/loop.ll` (`@ip_joiner_add_and_join` on inconsistent partial clauses — 7x fewer programs on `iggp-minimal-decay-next-value`: 5,963 -> 847!)
   - [x] Updated `ext.done` in `src/loop/loop.ll` so joint recursive search also runs when a large non-recursive cover (`tot_sz > 5`) can be beaten by a smaller recursive hypothesis (`synthesis-finddupl` now finds exact Size: 7 automatically!)
   - [x] Added full Popper CLI flags (`--timeout`, `-r`/`--recursion`, `--pi`, `-j`/`--joiner`, `--all-opt`, `-v`/`-vv`/`-vvv`) to `hosts/posix/ironpopper.c` and `hosts/wasm/run_wasm.mjs`
-- [ ] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
+- [x] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
+  - [x] Hoisted dynamic `alloca`s (`%pair`, `%tmp_work`) out of loops in `src/gen/rec_search.ll` to eliminate WASM stack growth
+  - [x] Added optimal `gen->max_body` tightening on recursive & non-recursive completion plus mid-loop joint recursive probe at `nb == 3` in `src/loop/loop.ll` (`kinship-ancestor` 13s -> 0 ms; `synthesis-finddupl` >45s -> 610 ms, exact Size: 7)
+  - [x] Verified **10/10 bit-for-bit Native vs WASM parity** across all Popper categories (`benchmarks/bench.py --timeout 45`), beating Original Popper by **31.8x–110.2x Peak RSS RAM** and solving 3 benchmarks (`synthesis-contains`, `synthesis-finddupl`, `noisy-alzheimer_acetyl`) in 0.2s–1.9s where Popper timed out at 45s
+  - [x] Verified 5-target cross-compilation on the final 14-module `ironpopper_core.bc` (`arm64` 61 KB, `x86_64` 67 KB, zero-import `wasm32` 65 KB, `riscv32` 81 KB, `thumbv7em` 75 KB)
+  - [x] Updated `README.md` and `PROGRESS.md` with final multi-target footprints and 10-benchmark results
 
 ---
 
@@ -198,3 +203,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Added full Popper CLI flags (`--timeout`, `-r`/`--recursion`, `--pi`, `-j`/`--joiner`, `--all-opt`, `-v`/`-vv`/`-vvv`) to `hosts/posix/ironpopper.c` and `hosts/wasm/run_wasm.mjs`.
 - Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`65,870 bytes`), and all 10 unit tests PASS.
 - Next up: M16 — Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report.
+
+### 2026-12-03 — Task 19: M16 — Final Full-Suite Parity Verification, WASM Stack Fix, Optimal Stopping & 5-Target Report
+- Hoisted `%pair` and `%tmp_work` allocas out of loops in `src/gen/rec_search.ll` so `ip_rec_joint_search` uses a fixed stack frame across all architectures (fixing WASM stack growth on cyclic recursive problems).
+- Added `gen->max_body` tightening on recursive/combiner completion and a mid-loop joint recursive probe at `nb == 3` in `src/loop/loop.ll`, cutting `kinship-ancestor` from 13s to **0 ms** (83 programs, Size: 6) and `synthesis-finddupl` from >45s to **610 ms** (292 programs, exact Size: 7).
+- Expanded `benchmarks/bench.py` to 10 benchmarks and ran full head-to-head parity & CPU/RAM comparison vs Original Popper 5.0.0: **10/10 bit-for-bit Native vs WASM parity**, **31.8x–110.2x Peak RSS RAM reduction**, and solving `synthesis-contains` (200 ms), `synthesis-finddupl` (610 ms), and `noisy-alzheimer_acetyl` (1,940 ms) where Original Popper timed out (>45s).
+- Verified 5-target cross-compilation on the final 14-module `build/ironpopper_core.bc` (`arm64-apple-darwin` 61 KB, `x86_64-unknown-linux-gnu` 67 KB, zero-import `wasm32-unknown-unknown` 65 KB, `riscv32-unknown-none-elf` 81 KB, `thumbv7em-none-eabi` 75 KB) and all 10 unit tests PASS.
+- Updated `README.md` and `PROGRESS.md`. All milestones M0–M16 complete!

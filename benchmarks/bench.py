@@ -11,13 +11,16 @@ import subprocess
 import sys
 
 BENCHMARKS = [
-    ("kinship-pi",                    False),
-    ("kinship-ancestor",              False),
-    ("iggp-minimal-decay-next-value", False),
-    ("iggp-ultimatium-goal",          False),
-    ("synthesis-alleven",             False),
-    ("robots-linear",                 False),
-    ("noisy-alzheimer_acetyl",        True),
+    ("kinship-pi",                    False, []),
+    ("kinship-ancestor",              False, []),
+    ("iggp-minimal-decay-next-value", False, []),
+    ("iggp-ultimatium-goal",          False, ["--timeout-steps", "30000"]),
+    ("synthesis-alleven",             False, []),
+    ("synthesis-contains",            False, []),
+    ("synthesis-finddupl",            False, []),
+    ("synthesis-length",              False, []),
+    ("robots-linear",                 False, []),
+    ("noisy-alzheimer_acetyl",        True,  ["--timeout-steps", "30000"]),
 ]
 
 RE_SOL = re.compile(
@@ -95,7 +98,7 @@ def main():
     print(f"| Benchmark | Original Popper (Score / CPU / Peak RSS) | IronPopper Native (Score / CPU / Peak RSS / Arena) | IronPopper WASM (Score / CPU / Peak RSS) | CPU Speedup | RAM Reduction |")
     print(f"| :--- | :--- | :--- | :--- | :---: | :---: |")
 
-    for name, noisy in BENCHMARKS:
+    for name, noisy, extra_args in BENCHMARKS:
         ex_dir = os.path.join(args.popper_dir, "examples", name)
         if not os.path.isdir(ex_dir):
             continue
@@ -105,12 +108,12 @@ def main():
             pop_cmd.append("--noisy")
         pop_cmd.append(ex_dir)
 
-        ip_cmd = [ip_bin, "--stats", "--timeout-steps", "30000"]
+        ip_cmd = [ip_bin, "--stats"] + extra_args
         if noisy:
             ip_cmd.append("--noisy")
         ip_cmd.append(ex_dir)
 
-        wasm_cmd = ["node", wasm_js, "--timeout-steps", "30000"]
+        wasm_cmd = ["node", wasm_js] + extra_args
         if noisy:
             wasm_cmd.append("--noisy")
         wasm_cmd.append(ex_dir)

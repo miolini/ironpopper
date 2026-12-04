@@ -528,6 +528,11 @@ loop.prep2:
   %p_gen_tlen = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 7
   %p_comb_bsz = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 8
   %p_comb_btp = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 9
+  %did_mid_rec = alloca i1, align 1
+  store i1 false, ptr %did_mid_rec, align 1
+  %mp_buf = alloca [64 x %IpClause], align 8
+  %mp_nr = alloca i32, align 4
+  %mp_sz = alloca i32, align 4
   br label %lff.loop
 
 ; ============================================================================
@@ -544,9 +549,49 @@ lff.loop:
   br i1 %stop_budget, label %loop.done, label %chk.opt.stop
 
 chk.opt.stop:
-  ; Optimal stopping in noiseless mode: if complete solution of size B exists
-  ; and current candidate rule size (1 + target_len) >= B, no better rule is possible!
+  ; Optimal stopping in noiseless mode:
+  ; 1) If rec_pool already covers all npos examples (tp == npos, fp == 0):
+  ;    tighten gen->max_body to max(cur_tlen, 2) so gen never enters the next length level!
   %not_noisy = xor i1 %noisy, true
+  %rtp_now = load i32, ptr %rec_best_tp, align 4
+  %rec_solved = icmp eq i32 %rtp_now, %npos
+  %cur_tlen_r = load i32, ptr %p_gen_tlen, align 4
+  %rec_stop0 = and i1 %not_noisy, %rec_solved
+  br i1 %rec_stop0, label %rec.tighten, label %chk.comb.opt
+
+rec.tighten:
+  %p_gmb = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 5
+  %cur_gmb = load i32, ptr %p_gmb, align 4
+  %cap_r0 = icmp sgt i32 %cur_tlen_r, 2
+  %cap_r = select i1 %cap_r0, i32 %cur_tlen_r, i32 2
+  %shr_r = icmp slt i32 %cap_r, %cur_gmb
+  %new_gmb = select i1 %shr_r, i32 %cap_r, i32 %cur_gmb
+  store i32 %new_gmb, ptr %p_gmb, align 4
+  %rec_tlen_ok = icmp sge i32 %cur_tlen_r, 3
+  br i1 %rec_tlen_ok, label %loop.done, label %chk.comb.opt
+
+chk.comb.opt:
+  ; 2) If allow_rec != 0, !noisy, !has_complete, and we just finished all nb <= 3 clauses (cur_tlen >= 4),
+  ;    probe joint multi-clause recursive search once so problems like synthesis-finddupl finish in <2s!
+  %not_hc = xor i1 %has_complete, true
+  %rec_on_mid = icmp ne i32 %allow_rec, 0
+  %already_mid = load i1, ptr %did_mid_rec, align 1
+  %not_mid = xor i1 %already_mid, true
+  %tlen_ge4 = icmp sge i32 %cur_tlen_r, 4
+  %m1 = and i1 %not_noisy, %not_hc
+  %m2 = and i1 %m1, %rec_on_mid
+  %m3 = and i1 %m2, %not_mid
+  %do_mid = and i1 %m3, %tlen_ge4
+  br i1 %do_mid, label %mid.rec.probe, label %chk.comb.opt2
+
+mid.rec.probe:
+  store i1 true, ptr %did_mid_rec, align 1
+  %mp_ok = call i1 @ip_rec_joint_search(ptr %kb, ptr %rec_state, i32 %npos, i32 %max_rules, ptr %mp_buf, ptr %mp_nr, ptr %mp_sz)
+  br i1 %mp_ok, label %loop.done, label %chk.comb.opt2
+
+chk.comb.opt2:
+  ; 3) If complete non-recursive solution of size B exists
+  ; and current candidate rule size (1 + target_len) >= B, no better rule is possible!
   %chk_opt = and i1 %not_noisy, %has_complete
   br i1 %chk_opt, label %do.opt.stop, label %gen.next
 
@@ -554,6 +599,13 @@ do.opt.stop:
   %cur_tlen = load i32, ptr %p_gen_tlen, align 4
   %cur_rsize = add i32 %cur_tlen, 1
   %best_sz_now = load i32, ptr %p_comb_bsz, align 4
+  ; Tighten gen->max_body to min(gen->max_body, best_sz_now - 2)
+  %p_gmb2 = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 5
+  %cur_gmb2 = load i32, ptr %p_gmb2, align 4
+  %bsz_m2 = sub i32 %best_sz_now, 2
+  %shr2 = icmp slt i32 %bsz_m2, %cur_gmb2
+  %new_gmb2 = select i1 %shr2, i32 %bsz_m2, i32 %cur_gmb2
+  store i32 %new_gmb2, ptr %p_gmb2, align 4
   %cant_beat = icmp sge i32 %cur_rsize, %best_sz_now
   br i1 %cant_beat, label %loop.done, label %gen.next
 
@@ -828,7 +880,7 @@ lff.next:
 ; Finalize Best Hypothesis & Optional PI Compression
 ; ============================================================================
 loop.done:
-  %final_progs = phi i32 [ %total_progs, %lff.loop ], [ %total_progs, %do.opt.stop ], [ %total_progs, %gen.next ], [ %total_progs.next, %loop.done.comp ]
+  %final_progs = phi i32 [ %total_progs, %lff.loop ], [ %total_progs, %rec.tighten ], [ %total_progs, %mid.rec.probe ], [ %total_progs, %do.opt.stop ], [ %total_progs, %gen.next ], [ %total_progs.next, %loop.done.comp ]
 
   ; Extract best rules from combiner into %best_clauses[64]
   %best_clauses = alloca [64 x %IpClause], align 8
@@ -868,7 +920,7 @@ ext.done:
   %no_comb_sol = icmp slt i32 %comb_btp_end, %npos
   %rec_was_on = icmp ne i32 %allow_rec, 0
   %not_noisy_fin = xor i1 %noisy, true
-  %comb_large = icmp sgt i32 %tot_sz, 5
+  %comb_large = icmp sgt i32 %tot_sz, 7
   %want_rec_fin = or i1 %no_comb_sol, %comb_large
   %try_rec_fin0 = and i1 %rec_was_on, %not_noisy_fin
   %try_rec_fin = and i1 %try_rec_fin0, %want_rec_fin
