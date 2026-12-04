@@ -465,15 +465,33 @@ build.pool:
   %p_hht = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 4
   %h_has_ty = load i32, ptr %p_hht, align 4
   %h_types = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 6, i32 0
+  %h_ty0_ok0 = icmp ne i32 %h_has_ty, 0
+  %h_ty0_ok1 = icmp sgt i32 %head_ar, 0
+  %has_hty0 = and i1 %h_ty0_ok0, %h_ty0_ok1
+  %hty0 = load i32, ptr %h_types, align 4
   %reach_ty = call i64 @compute_reachable_types(ptr %kb, ptr %bkcons, i32 %head_pid, i32 %head_ar)
   %cur_vars = alloca [8 x i32], align 4
-  br label %p.loop
+  ; Three-pass pool ordering:
+  ;   pass 0: rare head-arg0-typed predicates (fc <= 200, e.g. true_pilgrim)
+  ;   pass 1: remaining head-arg0-typed predicates (e.g. true_phase, true_cell, in, piece)
+  ;   pass 2: all remaining reachable predicates
+  br label %pass.loop
+
+pass.loop:
+  %pass = phi i32 [ 0, %build.pool ], [ %pass.next, %pass.done ]
+  %pcnt_pass = phi i32 [ 0, %build.pool ], [ %pcnt, %pass.done ]
+  %pass_more = icmp slt i32 %pass, 3
+  br i1 %pass_more, label %p.loop, label %init.state
 
 p.loop:
-  %pid = phi i32 [ 0, %build.pool ], [ %pid.next, %p.step ]
-  %pcnt = phi i32 [ 0, %build.pool ], [ %pcnt.next, %p.step ]
+  %pid = phi i32 [ 0, %pass.loop ], [ %pid.next, %p.step ]
+  %pcnt = phi i32 [ %pcnt_pass, %pass.loop ], [ %pcnt.next, %p.step ]
   %pmore = icmp slt i32 %pid, %np
-  br i1 %pmore, label %p.chk, label %init.state
+  br i1 %pmore, label %p.chk, label %pass.done
+
+pass.done:
+  %pass.next = add i32 %pass, 1
+  br label %pass.loop
 
 p.chk:
   %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
@@ -499,6 +517,23 @@ p.enum:
   %p_ht = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 4
   %p_has_ty = load i32, ptr %p_ht, align 4
   %p_types = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 6, i32 0
+  %p_fc_ord = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 8
+  %fc_ord = load i32, ptr %p_fc_ord, align 4
+  ; Assign predicate bucket: 0 = rare ex-pred (fc <= 200), 1 = other ex-pred, 2 = non-ex pred
+  %pt0 = load i32, ptr %p_types, align 4
+  %p_has_t0a = icmp ne i32 %p_has_ty, 0
+  %p_has_t0b = icmp sgt i32 %ar, 0
+  %p_has_t0 = and i1 %p_has_t0a, %p_has_t0b
+  %t0_eq_h0 = icmp eq i32 %pt0, %hty0
+  %is_ex_pred0 = and i1 %has_hty0, %p_has_t0
+  %is_ex_pred = and i1 %is_ex_pred0, %t0_eq_h0
+  %is_rare = icmp sle i32 %fc_ord, 200
+  %ex_bucket = select i1 %is_rare, i32 0, i32 1
+  %pred_bucket = select i1 %is_ex_pred, i32 %ex_bucket, i32 2
+  %want_pass = icmp eq i32 %pred_bucket, %pass
+  br i1 %want_pass, label %p.chk.r0, label %p.skip
+
+p.chk.r0:
   ; Skip body predicates whose argument types are unreachable from head_pred!
   %chk_r1 = icmp ne i32 %h_has_ty, 0
   %chk_r2 = icmp ne i32 %p_has_ty, 0
@@ -551,7 +586,7 @@ init.state:
   %g8 = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 8
   %g9 = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 9
   store ptr %pool, ptr %g0, align 8
-  store i32 %pcnt, ptr %g1, align 4
+  store i32 %pcnt_pass, ptr %g1, align 4
   store i32 %head_pid, ptr %g2, align 4
   store i32 %head_ar, ptr %g3, align 4
   store i32 %eff_mv, ptr %g4, align 4

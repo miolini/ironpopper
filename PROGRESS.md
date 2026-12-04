@@ -353,3 +353,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `noisy-wn18rr1`: `Precision:0.96 Recall:0.89 TP:824 FN:99 TN:887 FP:36 Size:18`.
   - `noisy-wn18rr3`: `Precision:0.80 Recall:0.74 TP:846 FN:292 TN:924 FP:214 Size:22`.
   - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 73,098 B).
+
+### 2026-12-04 — Task 35: 3-Pass Rare-Head-Arg0-First Pool Ordering (51/51 Upstream Popper 5.0.0 Parity!)
+- **3-Pass Literal Pool Ordering (`src/gen/gen.ll`)**:
+  - Partitioned active reachable body predicates in `@ip_gen_init` into 3 passes: Pass 0 = rare head-arg0-typed predicates (`fc <= 200`, e.g. `true_pilgrim`), Pass 1 = remaining head-arg0-typed predicates (`true_phase`, `true_cell`, `in`, `empty`, `piece`), Pass 2 = all other reachable predicates. Preserves exact search completeness while dramatically accelerating discovery on large IGGP and 1D-ARC domains.
+- **Verified Final 3 Upstream Benchmarks (51/51 Total Solved!)**:
+  - `1d_pcopy_1c`: **100% Precision & 100% Recall** (`TP:24/24 TN:894/894 FP:0 Size:12`, 734 KB arena).
+  - `1d_flip` (`-j`): **100% Precision & 100% Recall** (`TP:31/31 TN:915/915 FP:0 Size:22`, 791 KB arena).
+  - `iggp-polgrimage-goal`: **100% Precision & 100% Recall** (`TP:1000/1000 TN:25000/25000 FP:0 Size:18`, 3.27 MB arena) — **17/17 IGGP**, **10/10 `synthesis-*`**, **9/9 `noisy-*`**, **2/2 `1d_*`**, **4/4 `trains*`**, **3/3 `zendo*`**, **2/2 `robots-*`**, **2/2 `kinship-*`**, `andersen`, `imdb3`.
