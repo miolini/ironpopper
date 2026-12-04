@@ -872,7 +872,7 @@ define internal i1 @eval_ground_goal(
     ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args,
     ptr %stack, i32 %depth, ptr %steps_left) {
 entry:
-  %too_deep = icmp sge i32 %depth, 16
+  %too_deep = icmp sge i32 %depth, 64
   br i1 %too_deep, label %ret.false, label %chk.cycle
 
 chk.cycle:
@@ -978,7 +978,7 @@ ret.false:
 ; Public: Test a single ground example against %prog + %kb.
 define i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args) {
 entry:
-  %stack = alloca [16 x %IpCallFrame], align 4
+  %stack = alloca [64 x %IpCallFrame], align 4
   %steps = alloca i32, align 4
   store i32 4096, ptr %steps, align 4
   %res = call i1 @eval_ground_goal(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args, ptr %stack, i32 0, ptr %steps)

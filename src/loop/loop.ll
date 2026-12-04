@@ -43,6 +43,7 @@
 
 %IpCandRule = type { %IpClause, i32, i32, i32, i32, ptr, ptr }
 %IpCombiner = type { ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, [64 x i32] }
+%IpRecState = type { ptr, i32, i32, ptr, i32, i32 }
 
 %IpSettings = type {
   i32,  ; 0: max_vars (0 = use bias default)
@@ -101,6 +102,10 @@ declare i1   @ip_combiner_solve_noiseless(ptr, i32)
 declare i32  @ip_combiner_solve_noisy(ptr, i32)
 declare i32  @ip_joiner_init(ptr, ptr, i32, i32)
 declare i32  @ip_joiner_add_and_join(ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr)
+declare i32  @ip_rec_init(ptr, ptr)
+declare void @ip_rec_add_base(ptr, ptr)
+declare void @ip_rec_add_rec(ptr, ptr)
+declare i1   @ip_rec_joint_search(ptr, ptr, i32, i32, ptr, ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 @.str.inv1 = private unnamed_addr constant [4 x i8] c"inv1"
@@ -499,6 +504,12 @@ loop.prep:
   %rec_best_tp = alloca i32, align 4
   store i32 0, ptr %rec_pool_cnt, align 4
   store i32 0, ptr %rec_best_tp, align 4
+  %rec_state = alloca %IpRecState, align 8
+  %rc_rs = call i32 @ip_rec_init(ptr %rec_state, ptr %arena)
+  %ok_rs = icmp eq i32 %rc_rs, 0
+  br i1 %ok_rs, label %loop.prep2, label %err.oom
+
+loop.prep2:
   %prog = alloca %IpProgram, align 8
   %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
   %cl_sz = ptrtoint ptr %cl_sz_p to i64
@@ -511,8 +522,8 @@ loop.prep:
 ; Main Learning-From-Failures (LFF) Loop
 ; ============================================================================
 lff.loop:
-  %total_progs = phi i32 [ 0, %loop.prep ], [ %total_progs.next, %lff.next ]
-  %has_complete = phi i1 [ false, %loop.prep ], [ %has_complete.next, %lff.next ]
+  %total_progs = phi i32 [ 0, %loop.prep2 ], [ %total_progs.next, %lff.next ]
+  %has_complete = phi i1 [ false, %loop.prep2 ], [ %has_complete.next, %lff.next ]
 
   ; Check deterministic step budget
   %has_budget = icmp sgt i32 %step_budget, 0
@@ -617,14 +628,36 @@ after.test:
 noiseless.branch:
   %zero_tp = icmp eq i32 %tp, 0
   %is_cons = xor i1 %is_incons, true
-  ; If allow_rec == 1 and clause is consistent (fp == 0):
-  ;   - If non-recursive with nb == 1 (potential base case), add to rec_pool even if tp == 0!
-  ;   - If recursive with tp > 0, add to rec_pool!
+  ; If allow_rec == 1, unconditionally record small recursive candidates (nb in 2..3)
+  ; in rec_state so joint search can pair them with clean individual bases!
   %rec_mode = icmp ne i32 %allow_rec, 0
+  %rs_ge2_u = icmp sge i32 %nb, 2
+  %rs_le3_u = icmp sle i32 %nb, 3
+  %rs_rec_u0 = and i1 %rec_mode, %is_rec
+  %rs_rec_u1 = and i1 %rs_ge2_u, %rs_le3_u
+  %rs_rec_u = and i1 %rs_rec_u0, %rs_rec_u1
+  br i1 %rs_rec_u, label %nl.rec.save, label %nl.rec.after.save
+
+nl.rec.save:
+  call void @ip_rec_add_rec(ptr %rec_state, ptr %cand_cl)
+  br label %nl.rec.after.save
+
+nl.rec.after.save:
   %add_rp_cond = and i1 %rec_mode, %is_cons
   br i1 %add_rp_cond, label %nl.chk.recpool, label %nl.after.recpool
 
 nl.chk.recpool:
+  ; Record consistent non-recursive base candidates (nb <= 3) for joint search
+  %rs_not_rec = xor i1 %is_rec, true
+  %rs_le3 = icmp sle i32 %nb, 3
+  %rs_is_b = and i1 %rs_not_rec, %rs_le3
+  br i1 %rs_is_b, label %rs.add.b, label %nl.chk.recpool2
+
+rs.add.b:
+  call void @ip_rec_add_base(ptr %rec_state, ptr %cand_cl)
+  br label %nl.chk.recpool2
+
+nl.chk.recpool2:
   ; Keep consistent non-recursive base clauses: nb == 1 OR (nb <= 3 && tp > 0)
   ; Keep consistent recursive clauses: nb >= 2 && tp > prev_rtp (strictly improves coverage!)
   %is_nb1 = icmp eq i32 %nb, 1
@@ -804,14 +837,35 @@ ext.step:
   br label %ext.loop
 
 ext.done:
-  ; If combiner didn't find a complete cover (btp < npos) and rec_pool has a solution,
-  ; use rec_pool and greedily drop any redundant rules!
+  ; If combiner didn't find a complete cover (btp < npos) and allow_rec != 0:
+  ; First check if rec_pool already covers all npos; if not, run joint multi-clause recursive search!
   %comb_btp_end = load i32, ptr %p_comb_btp, align 4
   %no_comb_sol = icmp slt i32 %comb_btp_end, %npos
+  %rec_was_on = icmp ne i32 %allow_rec, 0
+  %try_rec_fin = and i1 %no_comb_sol, %rec_was_on
+  br i1 %try_rec_fin, label %chk.rec.joint, label %chk.pi
+
+chk.rec.joint:
+  %rtp_end = load i32, ptr %rec_best_tp, align 4
+  %rp_full = icmp eq i32 %rtp_end, %npos
   %rpc_end = load i32, ptr %rec_pool_cnt, align 4
   %has_rp_sol = icmp sgt i32 %rpc_end, 0
-  %use_rp = and i1 %no_comb_sol, %has_rp_sol
-  br i1 %use_rp, label %rp.minimize, label %chk.pi
+  %use_rp_direct = and i1 %rp_full, %has_rp_sol
+  br i1 %use_rp_direct, label %rp.minimize, label %run.joint
+
+run.joint:
+  %j_nr = alloca i32, align 4
+  %j_sz = alloca i32, align 4
+  %j_ok = call i1 @ip_rec_joint_search(ptr %kb, ptr %rec_state, i32 %npos, i32 %max_rules, ptr %best_clauses, ptr %j_nr, ptr %j_sz)
+  br i1 %j_ok, label %joint.won, label %joint.fallback
+
+joint.won:
+  %j_nr_v = load i32, ptr %j_nr, align 4
+  %j_sz_v = load i32, ptr %j_sz, align 4
+  br label %chk.pi
+
+joint.fallback:
+  br i1 %has_rp_sol, label %rp.minimize, label %chk.pi
 
 rp.minimize:
   %rp_end64 = zext i32 %rpc_end to i64
@@ -908,8 +962,8 @@ rp.sz.step:
   br label %rp.sz.loop
 
 chk.pi:
-  %cur_bnr = phi i32 [ %bnr, %ext.done ], [ %cur_n, %rp.sz.loop ]
-  %cur_tot_sz = phi i32 [ %tot_sz, %ext.done ], [ %rsz_acc, %rp.sz.loop ]
+  %cur_bnr = phi i32 [ %bnr, %ext.done ], [ %cur_n, %rp.sz.loop ], [ %j_nr_v, %joint.won ], [ %bnr, %joint.fallback ]
+  %cur_tot_sz = phi i32 [ %tot_sz, %ext.done ], [ %rsz_acc, %rp.sz.loop ], [ %j_sz_v, %joint.won ], [ %tot_sz, %joint.fallback ]
   ; Check if PI compression improves program size when allow_pi == 1
   ; Specifically, if two binary body predicates p1, p2 can be factored into inv1(A,B) :- p1(A,B); inv1(A,B) :- p2(A,B)
   ; and head(V0,V1) :- inv1(V0,V2), inv1(V2,V1) covers all positives with 0 negatives and size 7 < cur_tot_sz!

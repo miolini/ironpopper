@@ -69,7 +69,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Added coverage-based subsumption pruning (`@ip_combiner_is_subsumed` in `src/combiner/combiner.ll`, hooked into `src/loop/loop.ll`)
   - [x] Implemented `no_std` Greedy Joiner (`src/combiner/joiner.ll`, mirroring `popper/joiner.py`)
   - [x] Verified `tests/unit/test_m13_prune_joiner.c` PASS and 13-module zero-import WASM build (`63,027 bytes`)
-- [ ] **M14: Joint Multi-Clause Recursion & General Multi-Arity PI**
+- [x] **M14: Joint Multi-Clause Recursion & General Multi-Arity PI**
+  - [x] Implemented `src/gen/rec_search.ll`: joint multi-clause recursive search (`(1 rec + 1..k compatible bases)` with greedy base minimization + multi-recursive greedy extension)
+  - [x] Raised `src/tester/tester.ll` recursion call-stack depth from 16 to 64 (for 50+ element list synthesis benchmarks)
+  - [x] Verified **100% Precision & 100% Recall** on real Popper `synthesis-finddupl` (exact Size: 7, TP:10/10), `synthesis-contains` (TP:20/20, TN:20/20), `synthesis-alleven` (exact Size: 7, TP:4/4), and `synthesis-length` (TP:6/6)
 - [ ] **M15: Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` Index & Counterexample Caching**
 - [ ] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
 
@@ -177,3 +180,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/combiner/joiner.ll` (`@ip_joiner_init`, `@ip_joiner_add_and_join`) merging disjoint-negative partial clauses into consistent composite clauses.
 - Verified all 13 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`63,027 bytes`), and `tests/unit/test_m13_prune_joiner.c` PASS.
 - Next up: M14 — Joint Multi-Clause Recursive Search (`synthesis-contains`, `synthesis-finddupl`, `andersen`) & General Multi-Arity PI Folding.
+
+### 2026-12-03 — Task 17: M14 — Joint Multi-Clause Recursive Search (`src/gen/rec_search.ll`)
+- Implemented `src/gen/rec_search.ll` (`@ip_rec_init`, `@ip_rec_add_base`, `@ip_rec_add_rec`, `@ip_rec_joint_search`): searches `(1 rec + 1..k compatible bases)` with greedy redundant-base minimization and multi-recursive rule extension.
+- Raised `src/tester/tester.ll` recursion depth limit from 16 to 64 so 50+ element lists in `synthesis-contains` and `synthesis-finddupl` evaluate completely.
+- Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`65,378 bytes`), and **100% Precision & Recall** on `synthesis-finddupl` (exact Size: 7, TP:10/10 FP:0), `synthesis-contains` (TP:20/20 FP:0), `synthesis-alleven` (exact Size: 7, TP:4/4 FP:0), and `synthesis-length` (TP:6/6 FP:0).
+- Next up: M15 — Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` index, and counterexample caching for high-speed 100k-example benchmarks.
