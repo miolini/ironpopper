@@ -138,4 +138,38 @@ int32_t     ip_parse_bias(IpKB *kb, const uint8_t *buf, uint64_t len);
 int32_t     ip_parse_bk(IpKB *kb, const uint8_t *buf, uint64_t len);
 int32_t     ip_parse_exs(IpKB *kb, const uint8_t *buf, uint64_t len);
 
+/* Logic Evaluator / Tester API (src/tester/tester.ll) */
+typedef struct {
+    int32_t pred_id;
+    int32_t arity;
+    int32_t vars[8];
+} IpLiteral;
+
+typedef struct {
+    IpLiteral head;
+    int32_t   num_body;
+    int32_t   num_vars;
+    IpLiteral body[12];
+} IpClause;
+
+typedef struct {
+    IpClause *clauses;
+    int32_t   num_rules;
+    int32_t   total_size;
+} IpProgram;
+
+typedef struct {
+    int32_t   tp;
+    int32_t   fn;
+    int32_t   tn;
+    int32_t   fp;
+    int32_t   inconsistent;
+    int32_t   mdl;
+    uint64_t *pos_covered;
+    uint64_t *neg_covered;
+} IpTestResult;
+
+bool ip_tester_entails(IpKB *kb, const IpProgram *prog, int32_t pred_id, int32_t arity, const int32_t *args);
+void ip_tester_test_prog(IpKB *kb, const IpProgram *prog, IpTestResult *out_res, bool stop_on_neg);
+
 #endif /* IRONPOPPER_H */

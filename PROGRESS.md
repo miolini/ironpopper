@@ -19,10 +19,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Lexer for atoms, variables, numbers, quoted atoms, lists, punctuation, comments
   - [x] Parser for `exs.pl` (`pos/1`, `neg/1`), `bk.pl` (facts), `bias.pl` (`head_pred`, `body_pred`, `type`, `direction`, `max_vars`, `max_body`, `max_clauses`, `max_rules`, `enable_recursion`, `enable_pi`)
   - [x] Indexed Knowledge Base representation (full-tuple, arg0, and arg1 chained hash indices)
-- [ ] **M3: `no_std` Logic Evaluator / Tester (`src/tester/`)**
-  - [ ] Substitution & unification engine over dense `i32` term IDs
-  - [ ] Bounded SLD / Datalog rule evaluator with direction & type awareness
-  - [ ] Example coverage testing (positive/negative bitsets, noiseless & noisy MDL metrics)
+- [x] **M3: `no_std` Logic Evaluator / Tester (`src/tester/`)**
+  - [x] Substitution & unification engine over dense `i32` term IDs
+  - [x] Bounded SLD / Datalog rule evaluator with bound-first literal selection, recursion cycle detection, and PI support
+  - [x] Example coverage testing (positive/negative bitsets, noiseless & noisy MDL metrics)
 - [ ] **M4: Hypothesis Generator & Failure Constraints (`src/gen/`, `src/bkcons/`, `src/prune/`)**
   - [ ] BK constraint discovery (`bkcons.ll`)
   - [ ] Self-contained `no_std` CDCL SAT / CSP hypothesis generator (`gen_norec.ll`)
@@ -68,3 +68,9 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `src/parser/parser.ll`: zero-copy lexer & recursive-descent parser for `bias.pl`, `bk.pl`, and `exs.pl` supporting `%`/`/* */` comments, quoted atoms, numbers, balanced list terms, types, directions, and bias options.
 - Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 21,793 bytes), and `tests/unit/test_parser_kb.c` PASS.
 - Next up: M3 — `no_std` Datalog / bounded SLD evaluator & example coverage tester (`src/tester/tester.ll`).
+
+### 2026-12-03 — Task 6: Logic Evaluator & Example Coverage Tester (`src/tester/tester.ll`)
+- Implemented `src/tester/tester.ll`: pure `no_std` bounded Datalog/SLD evaluator with dynamic bound-first literal selection ($O(1)$ ground check -> `arg0`/`arg1` hash chain -> scan), multi-clause disjunction, recursive call-stack cycle detection, and Predicate Invention (PI) continuation evaluation.
+- Implemented `@ip_tester_entails` and `@ip_tester_test_prog` producing TP/FN/TN/FP counts, inconsistency flag, MDL score, and positive/negative coverage bitsets.
+- Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 25,737 bytes), and `tests/unit/test_tester.c` PASS (both PI `grandparent` and recursive `ancestor`).
+- Next up: M4 — BK constraint discovery (`src/bkcons/bkcons.ll`), pruning/subsumption (`src/prune/prune.ll`), and hypothesis generator (`src/gen/gen.ll`).

@@ -1,0 +1,1002 @@
+; ============================================================================
+; IronPopper — src/tester/tester.ll
+; Pure no_std bounded Datalog / SLD logic evaluator and example coverage tester.
+; Replaces SWI-Prolog (`janus_swi` + `popper/tester.py`) in upstream Popper.
+;
+; Features:
+;   - Dynamic bound-first literal selection (all-bound O(1) -> arg0/arg1 index -> scan)
+;   - Multi-clause programs (disjunction)
+;   - Recursive rules with bounded depth and cycle detection
+;   - Predicate Invention (PI) rules with unbound-argument tuple enumeration
+;   - Bitset-indexed positive & negative example coverage + MDL score
+; ============================================================================
+
+%IpInterner = type { ptr, ptr, i32, i32, ptr, i32, i32 }
+
+%IpPredInfo = type {
+  i32, i32, i32, i32, i32, i32,
+  [8 x i32], [8 x i32],
+  i32, i32, ptr,
+  ptr, ptr, i32, i32,
+  ptr, ptr, ptr, ptr, i32, i32
+}
+
+%IpKB = type {
+  ptr, %IpInterner, %IpInterner, %IpInterner,
+  ptr, i32, i32,
+  i32, i32,
+  ptr, i32, i32,
+  ptr, i32, i32,
+  i32, i32, i32, i32, i32, i32
+}
+
+%IpLiteral = type {
+  i32,        ; 0: pred_id
+  i32,        ; 1: arity
+  [8 x i32]   ; 2: vars[8]
+}
+
+%IpClause = type {
+  %IpLiteral,       ; 0: head
+  i32,              ; 1: num_body
+  i32,              ; 2: num_vars
+  [12 x %IpLiteral] ; 3: body[12]
+}
+
+%IpProgram = type {
+  ptr,  ; 0: clauses (%IpClause*)
+  i32,  ; 1: num_rules
+  i32   ; 2: total_size
+}
+
+%IpTestResult = type {
+  i32,  ; 0: tp
+  i32,  ; 1: fn
+  i32,  ; 2: tn
+  i32,  ; 3: fp
+  i32,  ; 4: inconsistent
+  i32,  ; 5: mdl
+  ptr,  ; 6: pos_covered (bitset)
+  ptr   ; 7: neg_covered (bitset)
+}
+
+; Call-stack frame for cycle detection during recursive evaluation.
+%IpCallFrame = type {
+  i32,       ; 0: pred_id
+  i32,       ; 1: arity
+  [8 x i32]  ; 2: args[8]
+}
+
+declare ptr @ip_kb_pred_info(ptr, i32)
+declare i1  @ip_kb_has_fact(ptr, i32, ptr)
+declare i32 @ip_kb_arg0_bucket(ptr, i32, i32)
+declare i32 @ip_kb_arg1_bucket(ptr, i32, i32)
+declare i32 @ip_bitset_words(i32)
+declare void @ip_bitset_clear(ptr, i32)
+declare void @ip_bitset_set(ptr, i32)
+
+; Check if pred_id is defined by any rule in %prog.
+define internal i1 @prog_defines_pred(ptr %prog, i32 %pred_id) {
+entry:
+  %p_nr = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  %nr = load i32, ptr %p_nr, align 4
+  %p_cl = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %clauses = load ptr, ptr %p_cl, align 8
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %more = icmp slt i32 %i, %nr
+  br i1 %more, label %body, label %ret.false
+
+body:
+  %c = getelementptr inbounds %IpClause, ptr %clauses, i32 %i
+  %p_hp = getelementptr inbounds %IpClause, ptr %c, i32 0, i32 0, i32 0
+  %hp = load i32, ptr %p_hp, align 4
+  %eq = icmp eq i32 %hp, %pred_id
+  br i1 %eq, label %ret.true, label %step
+
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Check if (pred_id, args[0..arity-1]) is already on the active call stack (cycle).
+define internal i1 @callstack_contains(ptr %stack, i32 %depth, i32 %pred_id, i32 %arity, ptr %args) {
+entry:
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %more = icmp slt i32 %i, %depth
+  br i1 %more, label %chk.pred, label %ret.false
+
+chk.pred:
+  %f = getelementptr inbounds %IpCallFrame, ptr %stack, i32 %i
+  %fp = getelementptr inbounds %IpCallFrame, ptr %f, i32 0, i32 0
+  %fpid = load i32, ptr %fp, align 4
+  %peq = icmp eq i32 %fpid, %pred_id
+  br i1 %peq, label %cmp.args, label %step
+
+cmp.args:
+  %k = phi i32 [ 0, %chk.pred ], [ %k.next, %cmp.next ]
+  %kmore = icmp slt i32 %k, %arity
+  br i1 %kmore, label %cmp.body, label %ret.true
+
+cmp.body:
+  %pa = getelementptr inbounds %IpCallFrame, ptr %f, i32 0, i32 2, i32 %k
+  %pb = getelementptr inbounds i32, ptr %args, i32 %k
+  %va = load i32, ptr %pa, align 4
+  %vb = load i32, ptr %pb, align 4
+  %aeq = icmp eq i32 %va, %vb
+  br i1 %aeq, label %cmp.next, label %step
+
+cmp.next:
+  %k.next = add i32 %k, 1
+  br label %cmp.args
+
+step:
+  %i.next = add i32 %i, 1
+  br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Choose the best unsatisfied body literal index from %clause given %used_mask and %bound_mask.
+; Priority:
+;   0 = all args bound (O(1) check)
+;   1 = KB pred with arg0 or arg1 bound (indexed lookup)
+;   2 = KB pred with smaller fact_count
+;   3 = rule-defined (recursive/PI) pred with unbound args
+; Returns literal index 0..num_body-1, or -1 if all satisfied.
+define internal i32 @select_next_lit(ptr %kb, ptr %prog, ptr %clause, i32 %used_mask, i32 %bound_mask) {
+entry:
+  %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
+  %nb = load i32, ptr %p_nb, align 4
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %step ]
+  %best_idx = phi i32 [ -1, %entry ], [ %best_idx.next, %step ]
+  %best_score = phi i32 [ 2147483647, %entry ], [ %best_score.next, %step ]
+  %more = icmp slt i32 %i, %nb
+  br i1 %more, label %chk.used, label %done
+
+chk.used:
+  %bit = shl i32 1, %i
+  %is_used = and i32 %used_mask, %bit
+  %skip = icmp ne i32 %is_used, 0
+  br i1 %skip, label %no.update, label %score.lit
+
+score.lit:
+  %lit = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %i
+  %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_ar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %pid = load i32, ptr %p_pid, align 4
+  %arity = load i32, ptr %p_ar, align 4
+  br label %arg.loop
+
+arg.loop:
+  %k = phi i32 [ 0, %score.lit ], [ %k.next, %arg.step ]
+  %unbound = phi i32 [ 0, %score.lit ], [ %unbound.next, %arg.step ]
+  %a0_b = phi i1 [ false, %score.lit ], [ %a0_b.next, %arg.step ]
+  %a1_b = phi i1 [ false, %score.lit ], [ %a1_b.next, %arg.step ]
+  %kmore = icmp slt i32 %k, %arity
+  br i1 %kmore, label %arg.body, label %arg.done
+
+arg.body:
+  %p_v = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %k
+  %v = load i32, ptr %p_v, align 4
+  %vbit = shl i32 1, %v
+  %is_b = and i32 %bound_mask, %vbit
+  %b_flag = icmp ne i32 %is_b, 0
+  %u_add = select i1 %b_flag, i32 0, i32 1
+  %unbound.next = add i32 %unbound, %u_add
+  %is_k0 = icmp eq i32 %k, 0
+  %is_k1 = icmp eq i32 %k, 1
+  %a0_b.next = select i1 %is_k0, i1 %b_flag, i1 %a0_b
+  %a1_b.next = select i1 %is_k1, i1 %b_flag, i1 %a1_b
+  br label %arg.step
+
+arg.step:
+  %k.next = add i32 %k, 1
+  br label %arg.loop
+
+arg.done:
+  %is_rule_pred = call i1 @prog_defines_pred(ptr %prog, i32 %pid)
+  %all_bound = icmp eq i32 %unbound, 0
+  br i1 %all_bound, label %sc.all_bound, label %sc.partial
+
+sc.all_bound:
+  ; Prefer KB all-bound (score 0) over recursive all-bound (score 50)
+  %sc0 = select i1 %is_rule_pred, i32 50, i32 0
+  br label %cmp.best
+
+sc.partial:
+  br i1 %is_rule_pred, label %sc.rule_unbound, label %sc.kb_unbound
+
+sc.rule_unbound:
+  %sc_ru = add i32 1000000, %unbound
+  br label %cmp.best
+
+sc.kb_unbound:
+  %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_fc = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 8
+  %fc = load i32, ptr %p_fc, align 4
+  %has_idx = or i1 %a0_b, %a1_b
+  %base_sc = select i1 %has_idx, i32 100, i32 10000
+  %sc_kb = add i32 %base_sc, %fc
+  br label %cmp.best
+
+cmp.best:
+  %score = phi i32 [ %sc0, %sc.all_bound ], [ %sc_ru, %sc.rule_unbound ], [ %sc_kb, %sc.kb_unbound ]
+  %better = icmp slt i32 %score, %best_score
+  %b_idx = select i1 %better, i32 %i, i32 %best_idx
+  %b_sc = select i1 %better, i32 %score, i32 %best_score
+  ; Early exit if score == 0 (all-bound KB check)
+  %is_zero = icmp eq i32 %b_sc, 0
+  br i1 %is_zero, label %ret.zero, label %step
+
+ret.zero:
+  ret i32 %b_idx
+
+no.update:
+  br label %step
+
+step:
+  %best_idx.next = phi i32 [ %b_idx, %cmp.best ], [ %best_idx, %no.update ]
+  %best_score.next = phi i32 [ %b_sc, %cmp.best ], [ %best_score, %no.update ]
+  %i.next = add i32 %i, 1
+  br label %loop
+
+done:
+  ret i32 %best_idx
+}
+
+; Evaluate remaining body literals of %clause given current variable bindings %env[16],
+; %bound_mask, %used_mask, and recursion %stack / %depth / %step_budget.
+; Returns true if a valid grounding exists.
+define internal i1 @eval_body(
+    ptr %kb, ptr %prog, ptr %clause,
+    ptr %env, i32 %bound_mask, i32 %used_mask,
+    ptr %stack, i32 %depth, ptr %steps_left) {
+entry:
+  %rem = load i32, ptr %steps_left, align 4
+  %exhausted = icmp sle i32 %rem, 0
+  br i1 %exhausted, label %ret.false, label %dec.step
+
+dec.step:
+  %rem1 = sub i32 %rem, 1
+  store i32 %rem1, ptr %steps_left, align 4
+  %lidx = call i32 @select_next_lit(ptr %kb, ptr %prog, ptr %clause, i32 %used_mask, i32 %bound_mask)
+  %all_done = icmp slt i32 %lidx, 0
+  br i1 %all_done, label %ret.true, label %eval.lit
+
+eval.lit:
+  %lbit = shl i32 1, %lidx
+  %next_used = or i32 %used_mask, %lbit
+  %lit = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 3, i32 %lidx
+  %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_ar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %pid = load i32, ptr %p_pid, align 4
+  %arity = load i32, ptr %p_ar, align 4
+
+  ; Check if all args are bound, and prepare ground_args[8]
+  %gargs = alloca [8 x i32], align 4
+  br label %chk.bound.loop
+
+chk.bound.loop:
+  %ck = phi i32 [ 0, %eval.lit ], [ %ck.next, %chk.bound.step ]
+  %all_b = phi i1 [ true, %eval.lit ], [ %all_b.next, %chk.bound.step ]
+  %ck_more = icmp slt i32 %ck, %arity
+  br i1 %ck_more, label %chk.bound.body, label %chk.bound.done
+
+chk.bound.body:
+  %p_v = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %ck
+  %v = load i32, ptr %p_v, align 4
+  %vbit = shl i32 1, %v
+  %is_b = and i32 %bound_mask, %vbit
+  %bf = icmp ne i32 %is_b, 0
+  %all_b.next = and i1 %all_b, %bf
+  br i1 %bf, label %load.env, label %chk.bound.step
+
+load.env:
+  %pe = getelementptr inbounds i32, ptr %env, i32 %v
+  %val = load i32, ptr %pe, align 4
+  %pg = getelementptr inbounds [8 x i32], ptr %gargs, i32 0, i32 %ck
+  store i32 %val, ptr %pg, align 4
+  br label %chk.bound.step
+
+chk.bound.step:
+  %ck.next = add i32 %ck, 1
+  br label %chk.bound.loop
+
+chk.bound.done:
+  %is_rule = call i1 @prog_defines_pred(ptr %prog, i32 %pid)
+  br i1 %is_rule, label %handle.rule.lit, label %handle.kb.lit
+
+; --- Rule-defined predicate (recursion or predicate invention) ---
+handle.rule.lit:
+  br i1 %all_b, label %rule.all.bound, label %rule.unbound
+
+rule.all.bound:
+  %ok_g = call i1 @eval_ground_goal(ptr %kb, ptr %prog, i32 %pid, i32 %arity, ptr %gargs, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_g, label %rule.recurse, label %ret.false
+
+rule.recurse:
+  %ok_rest = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_rest
+
+rule.unbound:
+  ; Enumerate tuples from rules defining %pid that match already-bound args (for PI).
+  %ok_pi = call i1 @eval_pi_lit(ptr %kb, ptr %prog, ptr %clause, ptr %lit, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_pi
+
+; --- KB ground predicate ---
+handle.kb.lit:
+  br i1 %all_b, label %kb.all.bound, label %kb.search
+
+kb.all.bound:
+  %has = call i1 @ip_kb_has_fact(ptr %kb, i32 %pid, ptr %gargs)
+  br i1 %has, label %kb.all.bound.ok, label %ret.false
+
+kb.all.bound.ok:
+  %ok_r2 = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %bound_mask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_r2
+
+kb.search:
+  %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_fc = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 8
+  %fcnt = load i32, ptr %p_fc, align 4
+  %no_facts = icmp sle i32 %fcnt, 0
+  br i1 %no_facts, label %ret.false, label %pick.index
+
+pick.index:
+  %p_facts = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 10
+  %facts = load ptr, ptr %p_facts, align 8
+  %ar64 = zext i32 %arity to i64
+  ; Check if arg0 is bound -> mode 1 (arg0 hash chain)
+  %has_a0 = icmp sge i32 %arity, 1
+  br i1 %has_a0, label %chk.a0, label %mode.scan
+
+chk.a0:
+  %pv0 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 0
+  %v0 = load i32, ptr %pv0, align 4
+  %v0b = shl i32 1, %v0
+  %a0_bound = and i32 %bound_mask, %v0b
+  %use_a0 = icmp ne i32 %a0_bound, 0
+  br i1 %use_a0, label %mode.a0, label %chk.a1
+
+mode.a0:
+  %pe0 = getelementptr inbounds i32, ptr %env, i32 %v0
+  %sym0 = load i32, ptr %pe0, align 4
+  %fi_a0 = call i32 @ip_kb_arg0_bucket(ptr %kb, i32 %pid, i32 %sym0)
+  %p_a0n = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 16
+  %a0_next_arr = load ptr, ptr %p_a0n, align 8
+  br label %iter.loop
+
+chk.a1:
+  %has_a1 = icmp sge i32 %arity, 2
+  br i1 %has_a1, label %chk.a1.b, label %mode.scan
+
+chk.a1.b:
+  %pv1 = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 1
+  %v1 = load i32, ptr %pv1, align 4
+  %v1b = shl i32 1, %v1
+  %a1_bound = and i32 %bound_mask, %v1b
+  %use_a1 = icmp ne i32 %a1_bound, 0
+  br i1 %use_a1, label %mode.a1, label %mode.scan
+
+mode.a1:
+  %pe1 = getelementptr inbounds i32, ptr %env, i32 %v1
+  %sym1 = load i32, ptr %pe1, align 4
+  %fi_a1 = call i32 @ip_kb_arg1_bucket(ptr %kb, i32 %pid, i32 %sym1)
+  %p_a1n = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 18
+  %a1_next_arr = load ptr, ptr %p_a1n, align 8
+  br label %iter.loop
+
+mode.scan:
+  br label %iter.loop
+
+iter.loop:
+  ; mode: 0 = linear scan, 1 = chain via next_arr
+  %mode = phi i32 [ 1, %mode.a0 ], [ 1, %mode.a1 ], [ 0, %mode.scan ], [ %mode, %iter.merge ]
+  %next_arr = phi ptr [ %a0_next_arr, %mode.a0 ], [ %a1_next_arr, %mode.a1 ], [ null, %mode.scan ], [ %next_arr, %iter.merge ]
+  %fi = phi i32 [ %fi_a0, %mode.a0 ], [ %fi_a1, %mode.a1 ], [ 0, %mode.scan ], [ %fi.next, %iter.merge ]
+  %is_scan = icmp eq i32 %mode, 0
+  %valid_scan = icmp slt i32 %fi, %fcnt
+  %valid_chain = icmp sge i32 %fi, 0
+  %valid = select i1 %is_scan, i1 %valid_scan, i1 %valid_chain
+  br i1 %valid, label %match.fact, label %ret.false
+
+match.fact:
+  %fi64 = zext i32 %fi to i64
+  %off = mul i64 %fi64, %ar64
+  %fargs = getelementptr inbounds i32, ptr %facts, i64 %off
+  ; Try unifying fargs[0..arity-1] with lit.vars[0..arity-1] in env
+  br label %unify.loop
+
+unify.loop:
+  %uk = phi i32 [ 0, %match.fact ], [ %uk.next, %unify.step ]
+  %cur_bmask = phi i32 [ %bound_mask, %match.fact ], [ %cur_bmask.next, %unify.step ]
+  %uk_more = icmp slt i32 %uk, %arity
+  br i1 %uk_more, label %unify.body, label %unify.ok
+
+unify.body:
+  %p_uv = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %uk
+  %uv = load i32, ptr %p_uv, align 4
+  %p_fa = getelementptr inbounds i32, ptr %fargs, i32 %uk
+  %fa = load i32, ptr %p_fa, align 4
+  %uvbit = shl i32 1, %uv
+  %is_ub = and i32 %cur_bmask, %uvbit
+  %already_b = icmp ne i32 %is_ub, 0
+  %p_ue = getelementptr inbounds i32, ptr %env, i32 %uv
+  br i1 %already_b, label %unify.check, label %unify.bind
+
+unify.check:
+  %ev = load i32, ptr %p_ue, align 4
+  %ueq = icmp eq i32 %ev, %fa
+  br i1 %ueq, label %unify.step.keep, label %iter.next
+
+unify.step.keep:
+  br label %unify.step
+
+unify.bind:
+  store i32 %fa, ptr %p_ue, align 4
+  %nbm = or i32 %cur_bmask, %uvbit
+  br label %unify.step
+
+unify.step:
+  %cur_bmask.next = phi i32 [ %cur_bmask, %unify.step.keep ], [ %nbm, %unify.bind ]
+  %uk.next = add i32 %uk, 1
+  br label %unify.loop
+
+unify.ok:
+  %ok_sub = call i1 @eval_body(ptr %kb, ptr %prog, ptr %clause, ptr %env, i32 %cur_bmask, i32 %next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_sub, label %ret.true, label %iter.next
+
+iter.next:
+  %fi_scan_next = add i32 %fi, 1
+  br i1 %is_scan, label %next.scan, label %next.chain
+
+next.scan:
+  br label %iter.merge
+
+next.chain:
+  %p_fn = getelementptr inbounds i32, ptr %next_arr, i32 %fi
+  %fi_chain_next = load i32, ptr %p_fn, align 4
+  br label %iter.merge
+
+iter.merge:
+  %fi.next = phi i32 [ %fi_scan_next, %next.scan ], [ %fi_chain_next, %next.chain ]
+  br label %iter.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Evaluate a PI / rule-defined body literal that has some unbound arguments by
+; binding its head arguments from %env, running its rule body, and continuing
+; the caller's %clause via @eval_body on each satisfying binding.
+define internal i1 @eval_pi_lit(
+    ptr %kb, ptr %prog, ptr %caller_clause, ptr %lit,
+    ptr %caller_env, i32 %caller_bmask, i32 %caller_next_used,
+    ptr %stack, i32 %depth, ptr %steps_left) {
+entry:
+  %too_deep = icmp sge i32 %depth, 12
+  br i1 %too_deep, label %ret.false, label %setup
+
+setup:
+  %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_ar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %pid = load i32, ptr %p_pid, align 4
+  %arity = load i32, ptr %p_ar, align 4
+  %p_nr = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  %nr = load i32, ptr %p_nr, align 4
+  %p_cl = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %clauses = load ptr, ptr %p_cl, align 8
+  %sub_env = alloca [16 x i32], align 4
+  br label %rule.loop
+
+rule.loop:
+  %ri = phi i32 [ 0, %setup ], [ %ri.next, %rule.step ]
+  %more = icmp slt i32 %ri, %nr
+  br i1 %more, label %chk.rule, label %ret.false
+
+chk.rule:
+  %rc = getelementptr inbounds %IpClause, ptr %clauses, i32 %ri
+  %p_hp = getelementptr inbounds %IpClause, ptr %rc, i32 0, i32 0, i32 0
+  %hp = load i32, ptr %p_hp, align 4
+  %match = icmp eq i32 %hp, %pid
+  br i1 %match, label %bind.head, label %rule.step
+
+bind.head:
+  ; Bind sub_env from caller_env for all already-bound args of %lit
+  br label %bh.loop
+
+bh.loop:
+  %k = phi i32 [ 0, %bind.head ], [ %k.next, %bh.step ]
+  %sub_bm = phi i32 [ 0, %bind.head ], [ %sub_bm.next, %bh.step ]
+  %kmore = icmp slt i32 %k, %arity
+  br i1 %kmore, label %bh.body, label %bh.done
+
+bh.body:
+  %p_cv = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %k
+  %cv = load i32, ptr %p_cv, align 4
+  %cvb = shl i32 1, %cv
+  %is_cb = and i32 %caller_bmask, %cvb
+  %cb_flag = icmp ne i32 %is_cb, 0
+  br i1 %cb_flag, label %bh.copy, label %bh.skip
+
+bh.copy:
+  %p_ce = getelementptr inbounds i32, ptr %caller_env, i32 %cv
+  %cval = load i32, ptr %p_ce, align 4
+  %p_hv = getelementptr inbounds %IpClause, ptr %rc, i32 0, i32 0, i32 2, i32 %k
+  %hv = load i32, ptr %p_hv, align 4
+  %hvb = shl i32 1, %hv
+  %is_hb = and i32 %sub_bm, %hvb
+  %hb_flag = icmp ne i32 %is_hb, 0
+  %p_se = getelementptr inbounds [16 x i32], ptr %sub_env, i32 0, i32 %hv
+  br i1 %hb_flag, label %bh.chk, label %bh.set
+
+bh.chk:
+  %sval = load i32, ptr %p_se, align 4
+  %seq = icmp eq i32 %sval, %cval
+  br i1 %seq, label %bh.skip, label %rule.step
+
+bh.set:
+  store i32 %cval, ptr %p_se, align 4
+  %nbm = or i32 %sub_bm, %hvb
+  br label %bh.step
+
+bh.skip:
+  br label %bh.step
+
+bh.step:
+  %sub_bm.next = phi i32 [ %nbm, %bh.set ], [ %sub_bm, %bh.skip ]
+  %k.next = add i32 %k, 1
+  br label %bh.loop
+
+bh.done:
+  ; Run sub-rule body with continuation back to caller_clause!
+  %d1 = add i32 %depth, 1
+  %ok = call i1 @eval_pi_body_cont(
+      ptr %kb, ptr %prog, ptr %rc, ptr %sub_env, i32 %sub_bm, i32 0,
+      ptr %caller_clause, ptr %lit, ptr %caller_env, i32 %caller_bmask, i32 %caller_next_used,
+      ptr %stack, i32 %d1, ptr %steps_left)
+  br i1 %ok, label %ret.true, label %rule.step
+
+rule.step:
+  %ri.next = add i32 %ri, 1
+  br label %rule.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Continuation helper for PI rule bodies (KB literals only inside PI sub-rule,
+; then copies head vars back to caller_env and resumes @eval_body on caller_clause).
+define internal i1 @eval_pi_body_cont(
+    ptr %kb, ptr %prog, ptr %rc, ptr %sub_env, i32 %sub_bm, i32 %sub_used,
+    ptr %caller_clause, ptr %caller_lit, ptr %caller_env, i32 %caller_bm, i32 %caller_next_used,
+    ptr %stack, i32 %depth, ptr %steps_left) {
+entry:
+  %rem = load i32, ptr %steps_left, align 4
+  %exhausted = icmp sle i32 %rem, 0
+  br i1 %exhausted, label %ret.false, label %dec
+
+dec:
+  %rem1 = sub i32 %rem, 1
+  store i32 %rem1, ptr %steps_left, align 4
+  %lidx = call i32 @select_next_lit(ptr %kb, ptr %prog, ptr %rc, i32 %sub_used, i32 %sub_bm)
+  %done_sub = icmp slt i32 %lidx, 0
+  br i1 %done_sub, label %resume.caller, label %step.sub
+
+resume.caller:
+  ; Copy newly bound head vars from sub_env into caller_env
+  %p_ar = getelementptr inbounds %IpLiteral, ptr %caller_lit, i32 0, i32 1
+  %arity = load i32, ptr %p_ar, align 4
+  br label %cp.loop
+
+cp.loop:
+  %k = phi i32 [ 0, %resume.caller ], [ %k.next, %cp.step ]
+  %new_cbm = phi i32 [ %caller_bm, %resume.caller ], [ %new_cbm.next, %cp.step ]
+  %kmore = icmp slt i32 %k, %arity
+  br i1 %kmore, label %cp.body, label %cp.done
+
+cp.body:
+  %p_hv = getelementptr inbounds %IpClause, ptr %rc, i32 0, i32 0, i32 2, i32 %k
+  %hv = load i32, ptr %p_hv, align 4
+  %hvb = shl i32 1, %hv
+  %hb = and i32 %sub_bm, %hvb
+  %has_hv = icmp ne i32 %hb, 0
+  br i1 %has_hv, label %cp.val, label %ret.false
+
+cp.val:
+  %p_se = getelementptr inbounds i32, ptr %sub_env, i32 %hv
+  %val = load i32, ptr %p_se, align 4
+  %p_cv = getelementptr inbounds %IpLiteral, ptr %caller_lit, i32 0, i32 2, i32 %k
+  %cv = load i32, ptr %p_cv, align 4
+  %cvb = shl i32 1, %cv
+  %is_cb = and i32 %new_cbm, %cvb
+  %cb_f = icmp ne i32 %is_cb, 0
+  %p_ce = getelementptr inbounds i32, ptr %caller_env, i32 %cv
+  br i1 %cb_f, label %cp.chk, label %cp.set
+
+cp.chk:
+  %cval = load i32, ptr %p_ce, align 4
+  %ceq = icmp eq i32 %cval, %val
+  br i1 %ceq, label %cp.keep, label %ret.false
+
+cp.keep:
+  br label %cp.step
+
+cp.set:
+  store i32 %val, ptr %p_ce, align 4
+  %cbm1 = or i32 %new_cbm, %cvb
+  br label %cp.step
+
+cp.step:
+  %new_cbm.next = phi i32 [ %new_cbm, %cp.keep ], [ %cbm1, %cp.set ]
+  %k.next = add i32 %k, 1
+  br label %cp.loop
+
+cp.done:
+  %ok_c = call i1 @eval_body(ptr %kb, ptr %prog, ptr %caller_clause, ptr %caller_env, i32 %new_cbm, i32 %caller_next_used, ptr %stack, i32 %depth, ptr %steps_left)
+  ret i1 %ok_c
+
+step.sub:
+  %lbit = shl i32 1, %lidx
+  %next_used = or i32 %sub_used, %lbit
+  %lit = getelementptr inbounds %IpClause, ptr %rc, i32 0, i32 3, i32 %lidx
+  %p_pid = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 0
+  %p_lar = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 1
+  %pid = load i32, ptr %p_pid, align 4
+  %larity = load i32, ptr %p_lar, align 4
+  %pinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %pid)
+  %p_fc = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 8
+  %fcnt = load i32, ptr %p_fc, align 4
+  %no_f = icmp sle i32 %fcnt, 0
+  br i1 %no_f, label %ret.false, label %sub.scan.init
+
+sub.scan.init:
+  %p_facts = getelementptr inbounds %IpPredInfo, ptr %pinfo, i32 0, i32 10
+  %facts = load ptr, ptr %p_facts, align 8
+  %lar64 = zext i32 %larity to i64
+  br label %sub.scan.loop
+
+sub.scan.loop:
+  %fi = phi i32 [ 0, %sub.scan.init ], [ %fi.next, %sub.scan.next ]
+  %fmore = icmp slt i32 %fi, %fcnt
+  br i1 %fmore, label %sub.match, label %ret.false
+
+sub.match:
+  %fi64 = zext i32 %fi to i64
+  %off = mul i64 %fi64, %lar64
+  %fargs = getelementptr inbounds i32, ptr %facts, i64 %off
+  br label %su.loop
+
+su.loop:
+  %uk = phi i32 [ 0, %sub.match ], [ %uk.next, %su.step ]
+  %bm = phi i32 [ %sub_bm, %sub.match ], [ %bm.next, %su.step ]
+  %umore = icmp slt i32 %uk, %larity
+  br i1 %umore, label %su.body, label %su.ok
+
+su.body:
+  %p_uv = getelementptr inbounds %IpLiteral, ptr %lit, i32 0, i32 2, i32 %uk
+  %uv = load i32, ptr %p_uv, align 4
+  %p_fa = getelementptr inbounds i32, ptr %fargs, i32 %uk
+  %fa = load i32, ptr %p_fa, align 4
+  %uvb = shl i32 1, %uv
+  %is_ub = and i32 %bm, %uvb
+  %ab = icmp ne i32 %is_ub, 0
+  %p_ue = getelementptr inbounds i32, ptr %sub_env, i32 %uv
+  br i1 %ab, label %su.chk, label %su.bind
+
+su.chk:
+  %ev = load i32, ptr %p_ue, align 4
+  %eq = icmp eq i32 %ev, %fa
+  br i1 %eq, label %su.keep, label %sub.scan.next
+
+su.keep:
+  br label %su.step
+
+su.bind:
+  store i32 %fa, ptr %p_ue, align 4
+  %nbm2 = or i32 %bm, %uvb
+  br label %su.step
+
+su.step:
+  %bm.next = phi i32 [ %bm, %su.keep ], [ %nbm2, %su.bind ]
+  %uk.next = add i32 %uk, 1
+  br label %su.loop
+
+su.ok:
+  %ok_rec = call i1 @eval_pi_body_cont(
+      ptr %kb, ptr %prog, ptr %rc, ptr %sub_env, i32 %bm, i32 %next_used,
+      ptr %caller_clause, ptr %caller_lit, ptr %caller_env, i32 %caller_bm, i32 %caller_next_used,
+      ptr %stack, i32 %depth, ptr %steps_left)
+  br i1 %ok_rec, label %ret.true, label %sub.scan.next
+
+sub.scan.next:
+  %fi.next = add i32 %fi, 1
+  br label %sub.scan.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Evaluate a ground goal `pred_id(args[0..arity-1])` against %prog + %kb.
+define internal i1 @eval_ground_goal(
+    ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args,
+    ptr %stack, i32 %depth, ptr %steps_left) {
+entry:
+  %too_deep = icmp sge i32 %depth, 16
+  br i1 %too_deep, label %ret.false, label %chk.cycle
+
+chk.cycle:
+  %cyc = call i1 @callstack_contains(ptr %stack, i32 %depth, i32 %pred_id, i32 %arity, ptr %args)
+  br i1 %cyc, label %ret.false, label %push.frame
+
+push.frame:
+  %frame = getelementptr inbounds %IpCallFrame, ptr %stack, i32 %depth
+  %f0 = getelementptr inbounds %IpCallFrame, ptr %frame, i32 0, i32 0
+  %f1 = getelementptr inbounds %IpCallFrame, ptr %frame, i32 0, i32 1
+  store i32 %pred_id, ptr %f0, align 4
+  store i32 %arity, ptr %f1, align 4
+  br label %cp.fargs
+
+cp.fargs:
+  %fk = phi i32 [ 0, %push.frame ], [ %fk.next, %cp.fargs.step ]
+  %fmore = icmp slt i32 %fk, %arity
+  br i1 %fmore, label %cp.fargs.step, label %try.rules
+
+cp.fargs.step:
+  %psrc = getelementptr inbounds i32, ptr %args, i32 %fk
+  %pdst = getelementptr inbounds %IpCallFrame, ptr %frame, i32 0, i32 2, i32 %fk
+  %fv = load i32, ptr %psrc, align 4
+  store i32 %fv, ptr %pdst, align 4
+  %fk.next = add i32 %fk, 1
+  br label %cp.fargs
+
+try.rules:
+  %d1 = add i32 %depth, 1
+  %p_nr = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  %nr = load i32, ptr %p_nr, align 4
+  %p_cl = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %clauses = load ptr, ptr %p_cl, align 8
+  %env = alloca [16 x i32], align 4
+  br label %rule.loop
+
+rule.loop:
+  %ri = phi i32 [ 0, %try.rules ], [ %ri.next, %rule.step ]
+  %rmore = icmp slt i32 %ri, %nr
+  br i1 %rmore, label %chk.head, label %ret.false
+
+chk.head:
+  %cl = getelementptr inbounds %IpClause, ptr %clauses, i32 %ri
+  %p_hp = getelementptr inbounds %IpClause, ptr %cl, i32 0, i32 0, i32 0
+  %hp = load i32, ptr %p_hp, align 4
+  %peq = icmp eq i32 %hp, %pred_id
+  br i1 %peq, label %bind.head, label %rule.step
+
+bind.head:
+  ; Unify head variables with ground %args
+  br label %bh.loop
+
+bh.loop:
+  %k = phi i32 [ 0, %bind.head ], [ %k.next, %bh.step ]
+  %bm = phi i32 [ 0, %bind.head ], [ %bm.next, %bh.step ]
+  %kmore = icmp slt i32 %k, %arity
+  br i1 %kmore, label %bh.body, label %eval.cl
+
+bh.body:
+  %p_hv = getelementptr inbounds %IpClause, ptr %cl, i32 0, i32 0, i32 2, i32 %k
+  %hv = load i32, ptr %p_hv, align 4
+  %p_ga = getelementptr inbounds i32, ptr %args, i32 %k
+  %ga = load i32, ptr %p_ga, align 4
+  %hvb = shl i32 1, %hv
+  %is_b = and i32 %bm, %hvb
+  %bf = icmp ne i32 %is_b, 0
+  %p_e = getelementptr inbounds [16 x i32], ptr %env, i32 0, i32 %hv
+  br i1 %bf, label %bh.chk, label %bh.set
+
+bh.chk:
+  %ev = load i32, ptr %p_e, align 4
+  %eq = icmp eq i32 %ev, %ga
+  br i1 %eq, label %bh.keep, label %rule.step
+
+bh.keep:
+  br label %bh.step
+
+bh.set:
+  store i32 %ga, ptr %p_e, align 4
+  %nbm = or i32 %bm, %hvb
+  br label %bh.step
+
+bh.step:
+  %bm.next = phi i32 [ %bm, %bh.keep ], [ %nbm, %bh.set ]
+  %k.next = add i32 %k, 1
+  br label %bh.loop
+
+eval.cl:
+  %ok = call i1 @eval_body(ptr %kb, ptr %prog, ptr %cl, ptr %env, i32 %bm, i32 0, ptr %stack, i32 %d1, ptr %steps_left)
+  br i1 %ok, label %ret.true, label %rule.step
+
+rule.step:
+  %ri.next = add i32 %ri, 1
+  br label %rule.loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Public: Test a single ground example against %prog + %kb.
+define i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args) {
+entry:
+  %stack = alloca [16 x %IpCallFrame], align 4
+  %steps = alloca i32, align 4
+  store i32 50000, ptr %steps, align 4
+  %res = call i1 @eval_ground_goal(ptr %kb, ptr %prog, i32 %pred_id, i32 %arity, ptr %args, ptr %stack, i32 0, ptr %steps)
+  ret i1 %res
+}
+
+; Public: Test %prog against all positive and negative examples in %kb.
+; Populates %out_res (pos_covered and neg_covered bitsets must be pre-allocated by caller, or null).
+; If %stop_on_neg is true (noiseless mode), can still compute full negs or early-exit on first fp.
+define void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %out_res, i1 %stop_on_neg) {
+entry:
+  %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
+  %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
+  %hpid = load i32, ptr %p_hpid, align 4
+  %har = load i32, ptr %p_har, align 4
+  %har64 = zext i32 %har to i64
+
+  %p_npos = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 10
+  %p_nneg = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 13
+  %npos = load i32, ptr %p_npos, align 4
+  %nneg = load i32, ptr %p_nneg, align 4
+
+  %p_pos_args = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 9
+  %p_neg_args = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 12
+  %pos_args = load ptr, ptr %p_pos_args, align 8
+  %neg_args = load ptr, ptr %p_neg_args, align 8
+
+  %p_pbs = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 6
+  %p_nbs = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 7
+  %pbs = load ptr, ptr %p_pbs, align 8
+  %nbs = load ptr, ptr %p_nbs, align 8
+
+  %has_pbs = icmp ne ptr %pbs, null
+  br i1 %has_pbs, label %clr.pbs, label %chk.nbs
+
+clr.pbs:
+  %pnw = call i32 @ip_bitset_words(i32 %npos)
+  call void @ip_bitset_clear(ptr %pbs, i32 %pnw)
+  br label %chk.nbs
+
+chk.nbs:
+  %has_nbs = icmp ne ptr %nbs, null
+  br i1 %has_nbs, label %clr.nbs, label %pos.loop
+
+clr.nbs:
+  %nnw = call i32 @ip_bitset_words(i32 %nneg)
+  call void @ip_bitset_clear(ptr %nbs, i32 %nnw)
+  br label %pos.loop
+
+; Test positive examples
+pos.loop:
+  %pi = phi i32 [ 0, %chk.nbs ], [ 0, %clr.nbs ], [ %pi.next, %pos.step ]
+  %tp = phi i32 [ 0, %chk.nbs ], [ 0, %clr.nbs ], [ %tp.next, %pos.step ]
+  %pmore = icmp slt i32 %pi, %npos
+  br i1 %pmore, label %pos.body, label %neg.loop.init
+
+pos.body:
+  %pi64 = zext i32 %pi to i64
+  %poff = mul i64 %pi64, %har64
+  %pargs = getelementptr inbounds i32, ptr %pos_args, i64 %poff
+  %pok = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %pargs)
+  br i1 %pok, label %pos.hit, label %pos.miss
+
+pos.hit:
+  %tp1 = add i32 %tp, 1
+  br i1 %has_pbs, label %pos.setbit, label %pos.step
+
+pos.setbit:
+  call void @ip_bitset_set(ptr %pbs, i32 %pi)
+  br label %pos.step
+
+pos.miss:
+  br label %pos.step
+
+pos.step:
+  %tp.next = phi i32 [ %tp1, %pos.hit ], [ %tp1, %pos.setbit ], [ %tp, %pos.miss ]
+  %pi.next = add i32 %pi, 1
+  br label %pos.loop
+
+; Test negative examples
+neg.loop.init:
+  br label %neg.loop
+
+neg.loop:
+  %ni = phi i32 [ 0, %neg.loop.init ], [ %ni.next, %neg.step ]
+  %fp = phi i32 [ 0, %neg.loop.init ], [ %fp.next, %neg.step ]
+  %nmore = icmp slt i32 %ni, %nneg
+  br i1 %nmore, label %neg.body, label %finish
+
+neg.body:
+  %ni64 = zext i32 %ni to i64
+  %noff = mul i64 %ni64, %har64
+  %nargs = getelementptr inbounds i32, ptr %neg_args, i64 %noff
+  %nok = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %nargs)
+  br i1 %nok, label %neg.hit, label %neg.miss
+
+neg.hit:
+  %fp1 = add i32 %fp, 1
+  br i1 %has_nbs, label %neg.setbit, label %neg.chk.stop
+
+neg.setbit:
+  call void @ip_bitset_set(ptr %nbs, i32 %ni)
+  br label %neg.chk.stop
+
+neg.chk.stop:
+  br i1 %stop_on_neg, label %finish.early, label %neg.step
+
+neg.miss:
+  br label %neg.step
+
+neg.step:
+  %fp.next = phi i32 [ %fp1, %neg.chk.stop ], [ %fp, %neg.miss ]
+  %ni.next = add i32 %ni, 1
+  br label %neg.loop
+
+finish.early:
+  br label %finish
+
+finish:
+  %final_fp = phi i32 [ %fp, %neg.loop ], [ %fp1, %finish.early ]
+  %fn = sub i32 %npos, %tp
+  %tn = sub i32 %nneg, %final_fp
+  %incons_b = icmp sgt i32 %final_fp, 0
+  %incons = zext i1 %incons_b to i32
+  %p_sz = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 2
+  %psz = load i32, ptr %p_sz, align 4
+  %fn_fp = add i32 %fn, %final_fp
+  %mdl = add i32 %psz, %fn_fp
+
+  %r0 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 0
+  %r1 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 1
+  %r2 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 2
+  %r3 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 3
+  %r4 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 4
+  %r5 = getelementptr inbounds %IpTestResult, ptr %out_res, i32 0, i32 5
+  store i32 %tp, ptr %r0, align 4
+  store i32 %fn, ptr %r1, align 4
+  store i32 %tn, ptr %r2, align 4
+  store i32 %final_fp, ptr %r3, align 4
+  store i32 %incons, ptr %r4, align 4
+  store i32 %mdl, ptr %r5, align 4
+  ret void
+}
