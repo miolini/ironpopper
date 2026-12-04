@@ -5,6 +5,10 @@
 #include <stdbool.h>
 #include <signal.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/mman.h>
 #include "ironpopper.h"
 
 static void on_alarm(int sig) {
@@ -14,20 +18,81 @@ static void on_alarm(int sig) {
     _exit(124);
 }
 
-static uint8_t *read_file_all(const char *path, uint64_t *out_len) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return NULL; }
-    long sz = ftell(f);
-    if (sz < 0) { fclose(f); return NULL; }
-    rewind(f);
-    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); return NULL; }
-    size_t n = fread(buf, 1, (size_t)sz, f);
-    fclose(f);
-    buf[n] = 0;
-    *out_len = (uint64_t)n;
-    return buf;
+typedef struct {
+    uint8_t *data;
+    uint64_t len;
+    bool     is_mmap;
+} MappedFile;
+
+static uint8_t g_empty_sentinel[1] = { 0 };
+
+/* Zero-copy read-only mmap for input files (supports multi-GB bk.pl / exs.pl with 0 heap RAM). */
+static bool map_file_readonly(const char *path, MappedFile *out) {
+    out->data = NULL;
+    out->len = 0;
+    out->is_mmap = false;
+
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return false;
+
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        close(fd);
+        return false;
+    }
+    if (st.st_size == 0) {
+        close(fd);
+        out->data = g_empty_sentinel;
+        out->len = 0;
+        out->is_mmap = false;
+        return true;
+    }
+
+    void *ptr = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (ptr == MAP_FAILED) return false;
+    (void)madvise(ptr, (size_t)st.st_size, MADV_SEQUENTIAL);
+
+    out->data = (uint8_t *)ptr;
+    out->len = (uint64_t)st.st_size;
+    out->is_mmap = true;
+    return true;
+}
+
+static void unmap_file(MappedFile *mf) {
+    if (mf->is_mmap && mf->data && mf->len > 0) {
+        munmap(mf->data, (size_t)mf->len);
+    }
+    mf->data = NULL;
+    mf->len = 0;
+    mf->is_mmap = false;
+}
+
+/* Allocate a sparse disk-backed mmap arena (supports arenas larger than physical RAM). */
+static uint8_t *alloc_disk_arena(const char *path, uint64_t cap_bytes) {
+    int fd = open(path, O_CREAT | O_RDWR | O_TRUNC, 0600);
+    if (fd < 0) {
+        fprintf(stderr, "Error: could not create disk arena %s: %s\n", path, strerror(errno));
+        return NULL;
+    }
+    if (ftruncate(fd, (off_t)cap_bytes) != 0) {
+        fprintf(stderr, "Error: ftruncate(%llu) failed on %s: %s\n",
+                (unsigned long long)cap_bytes, path, strerror(errno));
+        close(fd);
+        unlink(path);
+        return NULL;
+    }
+    void *ptr = mmap(NULL, (size_t)cap_bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    close(fd);
+    /* Unlink immediately so the OS automatically reclaims the backing file on exit or crash. */
+    unlink(path);
+    if (ptr == MAP_FAILED) {
+        fprintf(stderr, "Error: mmap(%llu) failed on %s: %s\n",
+                (unsigned long long)cap_bytes, path, strerror(errno));
+        return NULL;
+    }
+    (void)madvise(ptr, (size_t)cap_bytes, MADV_RANDOM);
+    return (uint8_t *)ptr;
 }
 
 static void usage(const char *prog) {
@@ -45,6 +110,8 @@ static void usage(const char *prog) {
         "  --timeout N           Wall-clock timeout in seconds\n"
         "  --timeout-steps N     Deterministic candidate program limit\n"
         "  --arena-mb N          Arena size in MiB (default: 32)\n"
+        "  --arena-gb N          Arena size in GiB (enables sparse disk-backed arena)\n"
+        "  --disk-arena PATH     Use disk-backed mmap arena at PATH (out-of-core > RAM)\n"
         "  -v, -vv, -vvv         Increase verbosity\n"
         "  --stats               Print extra stats (programs tested, arena peak)\n",
         prog);
@@ -53,7 +120,9 @@ static void usage(const char *prog) {
 int main(int argc, char **argv) {
     IpSettings set;
     memset(&set, 0, sizeof(set));
-    uint64_t arena_mb = 32;
+    uint64_t arena_cap = 32ULL * 1024ULL * 1024ULL;
+    const char *disk_arena_path = NULL;
+    char auto_disk_path[256];
     unsigned int timeout_sec = 0;
     bool show_stats = false;
     const char *dir = NULL;
@@ -89,7 +158,16 @@ int main(int argc, char **argv) {
         } else if (strcmp(argv[i], "--timeout-steps") == 0 && i + 1 < argc) {
             set.timeout_steps = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--arena-mb") == 0 && i + 1 < argc) {
-            arena_mb = (uint64_t)strtoull(argv[++i], NULL, 10);
+            arena_cap = (uint64_t)strtoull(argv[++i], NULL, 10) * 1024ULL * 1024ULL;
+        } else if (strcmp(argv[i], "--arena-gb") == 0 && i + 1 < argc) {
+            arena_cap = (uint64_t)strtoull(argv[++i], NULL, 10) * 1024ULL * 1024ULL * 1024ULL;
+            if (!disk_arena_path) {
+                snprintf(auto_disk_path, sizeof(auto_disk_path),
+                         "/tmp/ironpopper_arena_%d.bin", (int)getpid());
+                disk_arena_path = auto_disk_path;
+            }
+        } else if (strcmp(argv[i], "--disk-arena") == 0 && i + 1 < argc) {
+            disk_arena_path = argv[++i];
         } else if (strcmp(argv[i], "--stats") == 0) {
             show_stats = true;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
@@ -119,28 +197,47 @@ int main(int argc, char **argv) {
     snprintf(path_bk, sizeof(path_bk), "%s/bk.pl", dir);
     snprintf(path_bias, sizeof(path_bias), "%s/bias.pl", dir);
 
-    uint64_t exs_len = 0, bk_len = 0, bias_len = 0;
-    uint8_t *exs = read_file_all(path_exs, &exs_len);
-    uint8_t *bk = read_file_all(path_bk, &bk_len);
-    uint8_t *bias = read_file_all(path_bias, &bias_len);
-    if (!exs || !bk || !bias) {
+    MappedFile mf_exs, mf_bk, mf_bias;
+    if (!map_file_readonly(path_exs, &mf_exs) ||
+        !map_file_readonly(path_bk, &mf_bk) ||
+        !map_file_readonly(path_bias, &mf_bias)) {
         fprintf(stderr, "Error: could not open exs.pl, bk.pl, or bias.pl in %s\n", dir);
-        free(exs); free(bk); free(bias);
+        unmap_file(&mf_exs); unmap_file(&mf_bk); unmap_file(&mf_bias);
         return 1;
     }
 
-    uint64_t arena_cap = arena_mb * 1024ULL * 1024ULL;
-    uint8_t *arena = (uint8_t *)malloc((size_t)arena_cap);
+    bool arena_is_mmap = false;
+    uint8_t *arena = NULL;
+    if (disk_arena_path) {
+        arena = alloc_disk_arena(disk_arena_path, arena_cap);
+        arena_is_mmap = (arena != NULL);
+    } else {
+        arena = (uint8_t *)malloc((size_t)arena_cap);
+        if (!arena) {
+            /* Automatic out-of-core fallback to sparse disk-backed arena if RAM malloc fails */
+            snprintf(auto_disk_path, sizeof(auto_disk_path),
+                     "/tmp/ironpopper_arena_%d.bin", (int)getpid());
+            disk_arena_path = auto_disk_path;
+            arena = alloc_disk_arena(disk_arena_path, arena_cap);
+            arena_is_mmap = (arena != NULL);
+        }
+    }
+
     uint8_t *out = (uint8_t *)malloc(65536);
     if (!arena || !out) {
-        fprintf(stderr, "Error: host malloc failed\n");
+        fprintf(stderr, "Error: arena/output allocation failed\n");
+        if (arena && arena_is_mmap) munmap(arena, (size_t)arena_cap);
+        else free(arena);
+        free(out);
+        unmap_file(&mf_exs); unmap_file(&mf_bk); unmap_file(&mf_bias);
         return 1;
     }
     out[0] = 0;
 
     IpResult res;
     memset(&res, 0, sizeof(res));
-    int32_t rc = ip_solve(exs, exs_len, bk, bk_len, bias, bias_len,
+    int32_t rc = ip_solve(mf_exs.data, mf_exs.len, mf_bk.data, mf_bk.len,
+                          mf_bias.data, mf_bias.len,
                           &set, arena, arena_cap, out, 65536, &res);
 
     if (rc == IP_OK) {
@@ -158,14 +255,16 @@ int main(int argc, char **argv) {
     }
 
     if (show_stats) {
-        printf("Stats: total_programs=%d arena_peak=%llu bytes\n",
-               res.total_programs, (unsigned long long)res.arena_peak);
+        printf("Stats: total_programs=%d arena_peak=%llu bytes arena_cap=%llu bytes mode=%s\n",
+               res.total_programs, (unsigned long long)res.arena_peak,
+               (unsigned long long)arena_cap, arena_is_mmap ? "disk-mmap" : "ram");
     }
 
     free(out);
-    free(arena);
-    free(exs);
-    free(bk);
-    free(bias);
+    if (arena_is_mmap) munmap(arena, (size_t)arena_cap);
+    else free(arena);
+    unmap_file(&mf_exs);
+    unmap_file(&mf_bk);
+    unmap_file(&mf_bias);
     return (rc == IP_OK || rc == IP_ERR_UNSAT) ? 0 : 1;
 }

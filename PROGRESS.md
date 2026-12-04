@@ -258,3 +258,13 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - Reduced initial KB interner capacities (`sym`: 1024 -> 128, `pred`: 128 -> 32, `type`: 64 -> 16, all auto-growing 2x): `test_parser_kb` dropped to **8.9 KB** and `kinship-pi` arena dropped to **60.1 KB** (fitting inside 64 KB SRAM).
   - Made Metal shader library compilation lazy in `hosts/gpu/metal_runner.m`, cutting `ironpopper-metal` Peak RSS by **2.2x** (`17.7 MB -> 8.1 MB` on `kinship-pi`, `18.7 MB -> 9.1 MB` on `noisy-alzheimer_acetyl`) and startup overhead in half (`20 ms -> 10 ms`).
 - Verified all 14 `no_std` LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` (`66,498 bytes`), all 10 core unit tests + `test_gpu_mlir` PASS.
+
+### 2026-12-03 — Task 26: Out-of-Core Disk-Backed Arena & Chunked Metal GPU Streaming (> Physical RAM)
+- **POSIX CPU Host (`hosts/posix/ironpopper.c`)**:
+  - Replaced `malloc`+`fread` input loading with zero-copy read-only `mmap` (`MAP_PRIVATE`, `MADV_SEQUENTIAL`) for `exs.pl`, `bk.pl`, `bias.pl`.
+  - Added `--disk-arena <path>` and `--arena-gb N` sparse disk-backed `mmap` arenas (`ftruncate` + `MAP_SHARED` + immediate `unlink` for crash-safe cleanup + automatic fallback if `malloc` fails).
+  - Verified 64 GiB sparse disk arena on `iggp-ultimatium-goal` (`TP:1000/1000 FP:0 Size:6`, 0.38s CPU, **7.7 MB Peak RSS**).
+- **Apple Metal GPU Host (`hosts/gpu/metal_runner.m`)**:
+  - Added zero-copy `mmap` input loading and `--disk-arena` / `--arena-gb` out-of-core arenas (auto-engaging when exceeding `device.maxBufferLength`), verified 64 GiB arena on `iggp-ultimatium-goal` (0.40s, **14.1 MB Peak RSS**).
+  - Added `--bench-ooc` / `--ooc-examples N` / `--gpu-chunk-mb M` chunked out-of-core Metal GPU streaming via `pread`/`pwrite` + `F_NOCACHE`: streamed **50,000,000 examples (572.2 MB on disk)** through a **16 MB GPU window** on Apple M2 Pro in **210 ms** (`9.28 ms` GPU compute, **238.1 M exs/s**, `100% EXACT`) with only **46.9 MB Peak RSS** (12.2x smaller than the dataset on disk).
+- Updated `README.md` and `PROGRESS.md`.

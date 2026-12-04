@@ -209,9 +209,20 @@ python3 benchmarks/bench.py --metal                 # Benchmark Popper vs IronPo
 ./build/ironpopper --stats <problem_dir>            # Run native CLI
 ./build/ironpopper --noisy <problem_dir>            # Noisy MDL mode
 ./build/ironpopper -j -r --pi --timeout 30 <dir>    # Joiner, recursion, PI, wall-clock timeout
+./build/ironpopper --arena-gb 64 --disk-arena /tmp/ip.bin <dir>         # Out-of-core 64 GiB disk-backed CPU arena
+./build/ironpopper-metal --arena-gb 64 --disk-arena /tmp/ip.bin <dir>   # Out-of-core 64 GiB disk-backed Metal GPU arena
+./build/ironpopper-metal --bench-ooc --ooc-examples 50000000 --gpu-chunk-mb 16  # Stream 572 MB dataset through 16 MB GPU window
 node hosts/wasm/run_wasm.mjs <problem_dir>          # Run zero-import WASM binary
 python3 benchmarks/bench.py                         # Run 10-benchmark head-to-head suite vs Popper
 ```
+
+### Out-of-Core Disk-Backed Mode (Problems Larger Than RAM)
+
+Because IronPopper's `no_std` core allocates 100% of its solver state inside a single caller-provided flat arena, both CPU (`hosts/posix/ironpopper.c`) and Metal GPU (`hosts/gpu/metal_runner.m`) hosts support problems that exceed physical RAM:
+
+- **Zero-copy `mmap` input files**: `exs.pl`, `bk.pl`, and `bias.pl` are mapped read-only (`MAP_PRIVATE`, `MADV_SEQUENTIAL`) with zero heap duplication.
+- **Sparse disk-backed `mmap` arenas (`--disk-arena <path>` / `--arena-gb N`)**: creates an auto-unlinked sparse backing file on SSD/NVMe (`ftruncate` + `MAP_SHARED` + `MADV_RANDOM`) so arenas of **64 GiB+** run with tiny resident RAM (and automatically falls back to disk if `malloc` fails or exceeds `MTLDevice.maxBufferLength`).
+- **Chunked Out-of-Core Metal GPU streaming (`--bench-ooc`, `--gpu-chunk-mb M`)**: streams multi-GB disk datasets via `pread`/`pwrite` with `F_NOCACHE` through a fixed-size Metal GPU staging window so Peak RSS stays strictly bounded by the chunk size (**50,000,000 examples / 572.2 MB on disk evaluated on Apple M2 Pro in 210 ms / 9.28 ms GPU compute with only 46.9 MB Peak RSS**, 100% exact).
 
 ## Project Status & Contributing
 
