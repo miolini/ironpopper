@@ -69,7 +69,13 @@
   i32,         ; 20: unique_type_mask (bit tid = 1 if unique_type(T))
   ptr,         ; 21: bk_rules (%IpClause* array for derived BK Horn clauses)
   i32,         ; 22: num_bk_rules
-  i32          ; 23: bk_rules_cap
+  i32,         ; 23: bk_rules_cap
+  i32,         ; 24: bias_flags (bit0=non_datalog, bit1=allow_singletons, bit2=functional, bit3=magic_all)
+  i32,         ; 25: max_literals (0 = unlimited)
+  ptr,         ; 26: asp_cons (i64* packed ASP/magic constraints)
+  i32,         ; 27: num_asp_cons
+  i32,         ; 28: asp_cons_cap
+  i32          ; 29: magic_type_mask
 }
 
 declare ptr @ip_arena_alloc(ptr, i64, i64)
@@ -214,6 +220,18 @@ store.defaults:
   store i32 0, ptr %f22, align 4
   %f23 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 23
   store i32 0, ptr %f23, align 4
+  %f24 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
+  store i32 0, ptr %f24, align 4
+  %f25 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 25
+  store i32 0, ptr %f25, align 4
+  %f26 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 26
+  store ptr null, ptr %f26, align 8
+  %f27 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 27
+  store i32 0, ptr %f27, align 4
+  %f28 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 28
+  store i32 0, ptr %f28, align 4
+  %f29 = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 29
+  store i32 0, ptr %f29, align 4
   ret i32 0
 
 err.oom:
@@ -869,4 +887,56 @@ ret.true:
 
 ret.false:
   ret i1 false
+}
+
+; Append a packed 64-bit ASP/magic constraint to %kb->asp_cons (auto-growing).
+; Encoding: (kind << 48) | (p1 << 24) | (p2 << 8) | k
+define i32 @ip_kb_add_asp_con(ptr %kb, i64 %packed) {
+entry:
+  %p_cnt = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 27
+  %p_cap = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 28
+  %p_arr = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 26
+  %cnt = load i32, ptr %p_cnt, align 4
+  %cap = load i32, ptr %p_cap, align 4
+  %need = icmp sge i32 %cnt, %cap
+  br i1 %need, label %grow, label %store
+
+grow:
+  %is0 = icmp eq i32 %cap, 0
+  %cap2 = shl i32 %cap, 1
+  %ncap = select i1 %is0, i32 32, i32 %cap2
+  %p_ar = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 0
+  %ar = load ptr, ptr %p_ar, align 8
+  %nc64 = sext i32 %ncap to i64
+  %nbytes = shl i64 %nc64, 3
+  %narr = call ptr @ip_arena_alloc(ptr %ar, i64 %nbytes, i64 8)
+  %null = icmp eq ptr %narr, null
+  br i1 %null, label %oom, label %copy
+
+copy:
+  %has_old = icmp sgt i32 %cnt, 0
+  br i1 %has_old, label %do.copy, label %finish.grow
+
+do.copy:
+  %oarr = load ptr, ptr %p_arr, align 8
+  %oc64 = sext i32 %cnt to i64
+  %obytes = shl i64 %oc64, 3
+  call void @llvm.memcpy.p0.p0.i64(ptr %narr, ptr %oarr, i64 %obytes, i1 false)
+  br label %finish.grow
+
+finish.grow:
+  store ptr %narr, ptr %p_arr, align 8
+  store i32 %ncap, ptr %p_cap, align 4
+  br label %store
+
+store:
+  %arr = load ptr, ptr %p_arr, align 8
+  %dst = getelementptr inbounds i64, ptr %arr, i32 %cnt
+  store i64 %packed, ptr %dst, align 8
+  %cnt1 = add i32 %cnt, 1
+  store i32 %cnt1, ptr %p_cnt, align 4
+  ret i32 0
+
+oom:
+  ret i32 1
 }

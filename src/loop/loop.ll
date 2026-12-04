@@ -24,7 +24,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 %IpLiteral    = type { i32, i32, [8 x i32] }
@@ -90,6 +91,7 @@ declare i32  @ip_parse_bk(ptr, ptr, i64)
 declare i32  @ip_parse_exs(ptr, ptr, i64)
 declare void @ip_tester_test_prog(ptr, ptr, ptr, i1)
 declare void @ip_tester_test_prog_ex(ptr, ptr, ptr, i1, i1, i1)
+declare i1   @ip_tester_is_functional(ptr, ptr)
 declare i32  @ip_bkcons_infer(ptr, ptr)
 declare i32  @ip_prune_init(ptr, ptr, i32)
 declare i32  @ip_prune_add_nogood(ptr, ptr)
@@ -100,6 +102,7 @@ declare i32  @ip_combiner_init(ptr, ptr, i32, i32, i32)
 declare i32  @ip_combiner_add_rule(ptr, ptr, i32, i32, i32, i32, ptr, ptr, i1)
 declare i1   @ip_combiner_is_subsumed(ptr, ptr, i32)
 declare i1   @ip_combiner_solve_noiseless(ptr, i32)
+declare i32  @ip_combiner_solve_all_opt(ptr, i32, i32, ptr, ptr, i32)
 declare i32  @ip_combiner_solve_noisy(ptr, i32)
 declare i32  @ip_joiner_init(ptr, ptr, i32, i32)
 declare i32  @ip_joiner_add_and_join(ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr)
@@ -413,6 +416,8 @@ read.set:
   %s_rec = load i32, ptr %p_srec, align 4
   %p_spi = getelementptr inbounds %IpSettings, ptr %settings, i32 0, i32 5
   %s_pi = load i32, ptr %p_spi, align 4
+  %p_sml = getelementptr inbounds %IpSettings, ptr %settings, i32 0, i32 6
+  %s_ml = load i32, ptr %p_sml, align 4
   %p_stout = getelementptr inbounds %IpSettings, ptr %settings, i32 0, i32 7
   %s_tout = load i32, ptr %p_stout, align 4
   %p_sflags = getelementptr inbounds %IpSettings, ptr %settings, i32 0, i32 9
@@ -438,11 +443,23 @@ setup.solvers:
   %noisy_i = phi i32 [ %s_noisy, %read.set ], [ 0, %default.set ]
   %allow_rec = phi i32 [ %eff_rec1, %read.set ], [ %kb_rec, %default.set ]
   %allow_pi = phi i32 [ %eff_pi1, %read.set ], [ %kb_pi, %default.set ]
+  %set_ml = phi i32 [ %s_ml, %read.set ], [ 0, %default.set ]
   %step_budget = phi i32 [ %s_tout, %read.set ], [ 0, %default.set ]
   %set_flags = phi i32 [ %s_flags, %read.set ], [ 0, %default.set ]
   %joiner_bit = and i32 %set_flags, 1
   %use_joiner = icmp ne i32 %joiner_bit, 0
+  %allopt_bit = and i32 %set_flags, 2
+  %use_allopt = icmp ne i32 %allopt_bit, 0
   %noisy = icmp ne i32 %noisy_i, 0
+  %not_noisy_init = xor i1 %noisy, true
+  %p_kb_bf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
+  %kb_bf = load i32, ptr %p_kb_bf, align 4
+  %func_bit = and i32 %kb_bf, 4
+  %use_func = icmp ne i32 %func_bit, 0
+  %p_kb_ml = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 25
+  %kb_ml = load i32, ptr %p_kb_ml, align 4
+  %has_sml = icmp sgt i32 %set_ml, 0
+  %eff_max_lits = select i1 %has_sml, i32 %set_ml, i32 %kb_ml
 
   %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
   %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
@@ -474,7 +491,18 @@ init.comb:
 do.comb:
   %rc_cm = call i32 @ip_combiner_init(ptr %comb, ptr %arena, i32 %npos, i32 %nneg, i32 64)
   %ok_cm = icmp eq i32 %rc_cm, 0
-  br i1 %ok_cm, label %init.gen, label %err.oom
+  %has_ml_cap = icmp sgt i32 %eff_max_lits, 0
+  %cap_ml_nl = and i1 %has_ml_cap, %not_noisy_init
+  br i1 %ok_cm, label %comb.ml.chk, label %err.oom
+
+comb.ml.chk:
+  br i1 %cap_ml_nl, label %comb.ml.set, label %init.gen
+
+comb.ml.set:
+  %ml_p1 = add i32 %eff_max_lits, 1
+  %p_cm_bsz0 = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 8
+  store i32 %ml_p1, ptr %p_cm_bsz0, align 4
+  br label %init.gen
 
 init.gen:
   %gen_sz_p = getelementptr %IpGenState, ptr null, i32 1
@@ -611,14 +639,17 @@ do.opt.stop:
   %cur_tlen = load i32, ptr %p_gen_tlen, align 4
   %cur_rsize = add i32 %cur_tlen, 1
   %best_sz_now = load i32, ptr %p_comb_bsz, align 4
-  ; Tighten gen->max_body to min(gen->max_body, best_sz_now - 2)
+  ; Tighten gen->max_body to min(gen->max_body, best_sz_now - (allopt ? 1 : 2))
   %p_gmb2 = getelementptr inbounds %IpGenState, ptr %gen, i32 0, i32 5
   %cur_gmb2 = load i32, ptr %p_gmb2, align 4
-  %bsz_m2 = sub i32 %best_sz_now, 2
+  %sub_k = select i1 %use_allopt, i32 1, i32 2
+  %bsz_m2 = sub i32 %best_sz_now, %sub_k
   %shr2 = icmp slt i32 %bsz_m2, %cur_gmb2
   %new_gmb2 = select i1 %shr2, i32 %bsz_m2, i32 %cur_gmb2
   store i32 %new_gmb2, ptr %p_gmb2, align 4
-  %cant_beat = icmp sge i32 %cur_rsize, %best_sz_now
+  %cant_beat_norm = icmp sge i32 %cur_rsize, %best_sz_now
+  %cant_beat_ao = icmp sgt i32 %cur_rsize, %best_sz_now
+  %cant_beat = select i1 %use_allopt, i1 %cant_beat_ao, i1 %cant_beat_norm
   br i1 %cant_beat, label %loop.done, label %gen.next
 
 gen.next:
@@ -793,7 +824,9 @@ nl.after.recpool:
   ; NOTE: When recursion is enabled, do NOT prune specializations on tp == 0 alone,
   ; because a clause with tp == 0 (e.g. tail(V0,V1) or a recursive prefix) can
   ; specialize into a needed base case (empty(V1), tail(V0,V1)) or recursive rule!
-  %is_subsumed = call i1 @ip_combiner_is_subsumed(ptr %comb, ptr %tmp_pbs, i32 %rsize)
+  %is_subsumed0 = call i1 @ip_combiner_is_subsumed(ptr %comb, ptr %tmp_pbs, i32 %rsize)
+  %not_ao_sub = xor i1 %use_allopt, true
+  %is_subsumed = and i1 %is_subsumed0, %not_ao_sub
   %no_rec_mode = icmp eq i32 %allow_rec, 0
   %prune_ztp = and i1 %zero_tp, %no_rec_mode
   %not_rec_pr = xor i1 %is_rec, true
@@ -850,6 +883,19 @@ nl.after.ng:
   br i1 %is_good, label %nl.comb, label %lff.next.keep
 
 nl.comb:
+  br i1 %use_func, label %nl.chk.func, label %nl.comb.add
+
+nl.chk.func:
+  %fpp0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %fpp1 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  %fpp2 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 2
+  store ptr %cand_cl, ptr %fpp0, align 8
+  store i32 1, ptr %fpp1, align 4
+  store i32 %rsize, ptr %fpp2, align 4
+  %is_fn_ok = call i1 @ip_tester_is_functional(ptr %kb, ptr %prog)
+  br i1 %is_fn_ok, label %nl.comb.add, label %lff.next.keep
+
+nl.comb.add:
   %added = call i32 @ip_combiner_add_rule(ptr %comb, ptr %cand_cl, i32 %rsize, i32 %tp, i32 0, i32 %is_rec_i, ptr %tmp_pbs, ptr %tmp_nbs, i1 false)
   %did_add = icmp sgt i32 %added, 0
   br i1 %did_add, label %nl.solve, label %lff.next.keep
@@ -857,9 +903,11 @@ nl.comb:
 nl.solve:
   %now_comp = call i1 @ip_combiner_solve_noiseless(ptr %comb, i32 %max_rules)
   %hc1 = or i1 %has_complete, %now_comp
-  ; Fast exit ONLY if this consistent single rule covers all pos with optimal size
+  ; Fast exit ONLY if this consistent single rule covers all pos with optimal size (and !allopt)
   %tp_all_pos = icmp eq i32 %tp, %npos
-  %perfect_single = and i1 %tp_all_pos, %is_cons
+  %not_ao_exit = xor i1 %use_allopt, true
+  %perfect_single0 = and i1 %tp_all_pos, %is_cons
+  %perfect_single = and i1 %perfect_single0, %not_ao_exit
   br i1 %perfect_single, label %loop.done.comp, label %lff.next.upd
 
 loop.done.comp:
@@ -1292,8 +1340,13 @@ pi.p1.step:
   br label %pi.p1.loop
 
 final.eval:
-  %final_nr = phi i32 [ %cur_bnr, %chk.pi ], [ %cur_bnr, %pi.p1.loop ], [ 3, %pi.accept ]
-  %final_sz = phi i32 [ %cur_tot_sz, %chk.pi ], [ %cur_tot_sz, %pi.p1.loop ], [ 7, %pi.accept ]
+  %final_nr0 = phi i32 [ %cur_bnr, %chk.pi ], [ %cur_bnr, %pi.p1.loop ], [ 3, %pi.accept ]
+  %final_sz0 = phi i32 [ %cur_tot_sz, %chk.pi ], [ %cur_tot_sz, %pi.p1.loop ], [ 7, %pi.accept ]
+  %ml_active = icmp sgt i32 %eff_max_lits, 0
+  %ml_exceed = icmp sgt i32 %final_sz0, %eff_max_lits
+  %ml_reject = and i1 %ml_active, %ml_exceed
+  %final_nr = select i1 %ml_reject, i32 0, i32 %final_nr0
+  %final_sz = select i1 %ml_reject, i32 0, i32 %final_sz0
 
   %fp0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
   %fp1 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
@@ -1316,6 +1369,85 @@ final.eval:
   br i1 %has_out, label %do.fmt, label %no.fmt
 
 do.fmt:
+  %ao_can1 = and i1 %use_allopt, %not_noisy_init
+  %ao_has_sol = icmp sgt i32 %final_nr, 0
+  %ao_can = and i1 %ao_can1, %ao_has_sol
+  br i1 %ao_can, label %fmt.allopt, label %fmt.single
+
+fmt.allopt:
+  %ao_sets = alloca [2048 x i32], align 4
+  %ao_lens = alloca [32 x i32], align 4
+  %ao_cls = alloca [64 x %IpClause], align 8
+  %ao_prog = alloca %IpProgram, align 8
+  %ao_n = call i32 @ip_combiner_solve_all_opt(ptr %comb, i32 %max_rules, i32 %final_sz, ptr %ao_sets, ptr %ao_lens, i32 32)
+  %ao_multi = icmp sgt i32 %ao_n, 1
+  br i1 %ao_multi, label %fmt.ao.init, label %fmt.single
+
+fmt.ao.init:
+  %p_carr_ao = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 1
+  %carr_ao = load ptr, ptr %p_carr_ao, align 8
+  br label %fmt.ao.loop
+
+fmt.ao.loop:
+  %ai = phi i32 [ 0, %fmt.ao.init ], [ %ai.next, %fmt.ao.step ]
+  %apos = phi i64 [ 0, %fmt.ao.init ], [ %apos.next, %fmt.ao.step ]
+  %am = icmp slt i32 %ai, %ao_n
+  br i1 %am, label %fmt.ao.sep, label %fmt.ao.done
+
+fmt.ao.sep:
+  %need_sep = icmp sgt i32 %ai, 0
+  br i1 %need_sep, label %fmt.ao.wsep, label %fmt.ao.copy
+
+fmt.ao.wsep:
+  %sp1 = call i64 @buf_putc(ptr %out_ptr, i64 %out_cap, i64 %apos, i8 45)
+  %sp2 = call i64 @buf_putc(ptr %out_ptr, i64 %out_cap, i64 %sp1, i8 45)
+  %sp3 = call i64 @buf_putc(ptr %out_ptr, i64 %out_cap, i64 %sp2, i8 45)
+  %sp4 = call i64 @buf_putc(ptr %out_ptr, i64 %out_cap, i64 %sp3, i8 10)
+  br label %fmt.ao.copy
+
+fmt.ao.copy:
+  %apos_c = phi i64 [ %apos, %fmt.ao.sep ], [ %sp4, %fmt.ao.wsep ]
+  %p_al = getelementptr inbounds [32 x i32], ptr %ao_lens, i32 0, i32 %ai
+  %al = load i32, ptr %p_al, align 4
+  %aoff = shl i32 %ai, 6
+  br label %fmt.ao.cl
+
+fmt.ao.cl:
+  %ak = phi i32 [ 0, %fmt.ao.copy ], [ %ak.next, %fmt.ao.cl.body ]
+  %akm = icmp slt i32 %ak, %al
+  br i1 %akm, label %fmt.ao.cl.body, label %fmt.ao.emit
+
+fmt.ao.cl.body:
+  %sidx = add i32 %aoff, %ak
+  %p_ao_ridx = getelementptr inbounds [2048 x i32], ptr %ao_sets, i32 0, i32 %sidx
+  %ao_ridx = load i32, ptr %p_ao_ridx, align 4
+  %ao_src_cl = getelementptr inbounds %IpCandRule, ptr %carr_ao, i32 %ao_ridx, i32 0
+  %ao_dst_cl = getelementptr inbounds [64 x %IpClause], ptr %ao_cls, i32 0, i32 %ak
+  call void @llvm.memcpy.p0.p0.i64(ptr %ao_dst_cl, ptr %ao_src_cl, i64 %cl_sz, i1 false)
+  %ak.next = add i32 %ak, 1
+  br label %fmt.ao.cl
+
+fmt.ao.emit:
+  %ap0 = getelementptr inbounds %IpProgram, ptr %ao_prog, i32 0, i32 0
+  %ap1 = getelementptr inbounds %IpProgram, ptr %ao_prog, i32 0, i32 1
+  %ap2 = getelementptr inbounds %IpProgram, ptr %ao_prog, i32 0, i32 2
+  store ptr %ao_cls, ptr %ap0, align 8
+  store i32 %al, ptr %ap1, align 4
+  store i32 %final_sz, ptr %ap2, align 4
+  %rem_cap = sub i64 %out_cap, %apos_c
+  %dst_buf = getelementptr inbounds i8, ptr %out_ptr, i64 %apos_c
+  %wlen = call i64 @ip_format_program(ptr %kb, ptr %ao_prog, ptr %dst_buf, i64 %rem_cap)
+  %apos.next = add i64 %apos_c, %wlen
+  br label %fmt.ao.step
+
+fmt.ao.step:
+  %ai.next = add i32 %ai, 1
+  br label %fmt.ao.loop
+
+fmt.ao.done:
+  br label %fill.res
+
+fmt.single:
   %olen = call i64 @ip_format_program(ptr %kb, ptr %prog, ptr %out_ptr, i64 %out_cap)
   br label %fill.res
 
@@ -1323,7 +1455,7 @@ no.fmt:
   br label %fill.res
 
 fill.res:
-  %out_len = phi i64 [ %olen, %do.fmt ], [ 0, %no.fmt ]
+  %out_len = phi i64 [ %olen, %fmt.single ], [ %apos, %fmt.ao.done ], [ 0, %no.fmt ]
   %peak = call i64 @ip_arena_used(ptr %arena)
   %found_sol = icmp sgt i32 %final_nr, 0
   %status = select i1 %found_sol, i32 0, i32 5

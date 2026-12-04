@@ -665,3 +665,185 @@ ret.true:
 ret.false:
   ret i1 false
 }
+
+; Helper: check if candidate rule-index set %a[0..n-1] equals %b[0..n-1] as unordered sets.
+define internal i1 @rule_set_eq(ptr %a, ptr %b, i32 %n) {
+entry:
+  br label %outer
+
+outer:
+  %i = phi i32 [ 0, %entry ], [ %i.next, %outer.step ]
+  %m = icmp slt i32 %i, %n
+  br i1 %m, label %inner.init, label %ret.true
+
+inner.init:
+  %pa = getelementptr inbounds i32, ptr %a, i32 %i
+  %va = load i32, ptr %pa, align 4
+  br label %inner
+
+inner:
+  %j = phi i32 [ 0, %inner.init ], [ %j.next, %inner.step ]
+  %jm = icmp slt i32 %j, %n
+  br i1 %jm, label %inner.chk, label %ret.false
+
+inner.chk:
+  %pb = getelementptr inbounds i32, ptr %b, i32 %j
+  %vb = load i32, ptr %pb, align 4
+  %eq = icmp eq i32 %va, %vb
+  br i1 %eq, label %outer.step, label %inner.step
+
+inner.step:
+  %j.next = add i32 %j, 1
+  br label %inner
+
+outer.step:
+  %i.next = add i32 %i, 1
+  br label %outer
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Internal recursive search collecting all distinct exact optimal covers of size == %opt_sz.
+define internal void @setcover_all_opt_rec(
+    ptr %comb, ptr %uncovered, i32 %cur_size, i32 %cur_nrules,
+    i32 %max_rules, i32 %opt_sz, ptr %cur_sel, ptr %steps_left,
+    ptr %out_sets, ptr %out_lens, ptr %p_num_found, i32 %max_sets) {
+entry:
+  %rem = load i32, ptr %steps_left, align 4
+  %nf0 = load i32, ptr %p_num_found, align 4
+  %stop1 = icmp sle i32 %rem, 0
+  %stop2 = icmp sge i32 %nf0, %max_sets
+  %stop = or i1 %stop1, %stop2
+  br i1 %stop, label %ret, label %dec
+
+dec:
+  %rem1 = sub i32 %rem, 1
+  store i32 %rem1, ptr %steps_left, align 4
+  %too_big = icmp sgt i32 %cur_size, %opt_sz
+  br i1 %too_big, label %ret, label %chk.done
+
+chk.done:
+  %f_pnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 6
+  %pnw = load i32, ptr %f_pnw, align 4
+  %done = call i1 @ip_bitset_is_empty(ptr %uncovered, i32 %pnw)
+  br i1 %done, label %chk.opt, label %chk.maxr
+
+chk.opt:
+  %is_opt = icmp eq i32 %cur_size, %opt_sz
+  br i1 %is_opt, label %dedup.init, label %ret
+
+dedup.init:
+  %nf = load i32, ptr %p_num_found, align 4
+  br label %dedup.loop
+
+dedup.loop:
+  %di = phi i32 [ 0, %dedup.init ], [ %di.next, %dedup.step ]
+  %dm = icmp slt i32 %di, %nf
+  br i1 %dm, label %dedup.body, label %record
+
+dedup.body:
+  %p_dl = getelementptr inbounds i32, ptr %out_lens, i32 %di
+  %dl = load i32, ptr %p_dl, align 4
+  %same_l = icmp eq i32 %dl, %cur_nrules
+  br i1 %same_l, label %dedup.eq, label %dedup.step
+
+dedup.eq:
+  %off_d = shl i32 %di, 6
+  %set_d = getelementptr inbounds i32, ptr %out_sets, i32 %off_d
+  %is_dup = call i1 @rule_set_eq(ptr %cur_sel, ptr %set_d, i32 %cur_nrules)
+  br i1 %is_dup, label %ret, label %dedup.step
+
+dedup.step:
+  %di.next = add i32 %di, 1
+  br label %dedup.loop
+
+record:
+  %off_w = shl i32 %nf, 6
+  %dst_w = getelementptr inbounds i32, ptr %out_sets, i32 %off_w
+  %nr64 = zext i32 %cur_nrules to i64
+  %cp_b = shl i64 %nr64, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst_w, ptr %cur_sel, i64 %cp_b, i1 false)
+  %p_wl = getelementptr inbounds i32, ptr %out_lens, i32 %nf
+  store i32 %cur_nrules, ptr %p_wl, align 4
+  %nf1 = add i32 %nf, 1
+  store i32 %nf1, ptr %p_num_found, align 4
+  ret void
+
+chk.maxr:
+  %too_many = icmp sge i32 %cur_nrules, %max_rules
+  %cap64_hit = icmp sge i32 %cur_nrules, 64
+  %cant_add = or i1 %too_many, %cap64_hit
+  br i1 %cant_add, label %ret, label %pick.e
+
+pick.e:
+  %ebit = call i32 @ip_bitset_next_set(ptr %uncovered, i32 %pnw, i32 0)
+  %no_e = icmp slt i32 %ebit, 0
+  br i1 %no_e, label %ret, label %br.init
+
+br.init:
+  %f_cnt = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 2
+  %f_arr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 1
+  %cnt = load i32, ptr %f_cnt, align 4
+  %arr = load ptr, ptr %f_arr, align 8
+  %next_uncov = alloca [256 x i64], align 8
+  br label %br.loop
+
+br.loop:
+  %bi = phi i32 [ 0, %br.init ], [ %bi.next, %br.step ]
+  %bm = icmp slt i32 %bi, %cnt
+  br i1 %bm, label %br.chk, label %ret
+
+br.chk:
+  %br_r = getelementptr inbounds %IpCandRule, ptr %arr, i32 %bi
+  %p_bpos = getelementptr inbounds %IpCandRule, ptr %br_r, i32 0, i32 5
+  %bpos = load ptr, ptr %p_bpos, align 8
+  %hits = call i1 @ip_bitset_get(ptr %bpos, i32 %ebit)
+  br i1 %hits, label %br.try, label %br.step
+
+br.try:
+  %p_bsz = getelementptr inbounds %IpCandRule, ptr %br_r, i32 0, i32 1
+  %bsz = load i32, ptr %p_bsz, align 4
+  %new_sz = add i32 %cur_size, %bsz
+  %ok_sz = icmp sle i32 %new_sz, %opt_sz
+  br i1 %ok_sz, label %br.rec, label %br.step
+
+br.rec:
+  %p_sel = getelementptr inbounds i32, ptr %cur_sel, i32 %cur_nrules
+  store i32 %bi, ptr %p_sel, align 4
+  call void @ip_bitset_andnot(ptr %next_uncov, ptr %uncovered, ptr %bpos, i32 %pnw)
+  %nr1 = add i32 %cur_nrules, 1
+  call void @setcover_all_opt_rec(ptr %comb, ptr %next_uncov, i32 %new_sz, i32 %nr1, i32 %max_rules, i32 %opt_sz, ptr %cur_sel, ptr %steps_left, ptr %out_sets, ptr %out_lens, ptr %p_num_found, i32 %max_sets)
+  br label %br.step
+
+br.step:
+  %bi.next = add i32 %bi, 1
+  br label %br.loop
+
+ret:
+  ret void
+}
+
+; Public: Enumerate all tied optimal noiseless covers of size == %opt_sz (up to %max_sets).
+; Returns count of distinct optimal solutions written to %out_sets (stride 64 i32s) & %out_lens.
+define i32 @ip_combiner_solve_all_opt(ptr %comb, i32 %max_rules, i32 %opt_sz, ptr %out_sets, ptr %out_lens, i32 %max_sets) {
+entry:
+  %f_npos = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 4
+  %f_pnw = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 6
+  %npos = load i32, ptr %f_npos, align 4
+  %pnw = load i32, ptr %f_pnw, align 4
+  %uncov = alloca [256 x i64], align 8
+  call void @ip_bitset_clear(ptr %uncov, i32 %pnw)
+  call void @ip_bitset_fill(ptr %uncov, i32 %npos)
+  %cur_sel = alloca [64 x i32], align 4
+  %steps = alloca i32, align 4
+  store i32 200000, ptr %steps, align 4
+  %nfound = alloca i32, align 4
+  store i32 0, ptr %nfound, align 4
+  call void @setcover_all_opt_rec(ptr %comb, ptr %uncov, i32 0, i32 0, i32 %max_rules, i32 %opt_sz, ptr %cur_sel, ptr %steps, ptr %out_sets, ptr %out_lens, ptr %nfound, i32 %max_sets)
+  %res = load i32, ptr %nfound, align 4
+  ret i32 %res
+}

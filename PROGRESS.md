@@ -374,3 +374,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - `joiner` (`-j` multi-literal joined rule)
 - Updated `README.md` with the **51 / 51 Upstream Popper 5.0.0 Parity** domain summary table and updated multi-target footprint.
 - Verified `make clean && make all test`: all 14 `no_std` core `.ll` modules (`opt -passes=verify`), zero-import `wasm32` (`73,322 B`), 100% LLVM IR CLI (`build/ironpopper`), MLIR GPU SPIR-V / NVPTX `sm_80` / AMDGPU `gfx1100`, `test_gpu.mlir`, and all 10 tests in `test_all.ll` PASS. Confirmed `git ls-files` contains exclusively `.ll`, `.mlir`, `Makefile`, `.gitignore`, and `.md` files.
+
+### 2026-12-04 — Task 38: Optional Bias Modes (`non_datalog`, `allow_singletons`, `functional`, `max_literals`) & `--all-opt`
+- Extended `%IpKB` (`src/kb/kb.ll`) with `bias_flags`, `max_literals`, `asp_cons` (`@ip_kb_add_asp_con`), and `magic_type_mask`.
+- Parsed `non_datalog.`, `allow_singletons.`, `functional.`, and `max_literals(N).` in `src/parser/parser.ll`.
+- Enforced `non_datalog.` and `allow_singletons.` in `@clause_is_connected` (`src/gen/gen.ll`).
+- Implemented `@ip_tester_is_functional` (`src/tester/tester.ll`) and wired `functional.` & `max_literals` enforcement into `src/loop/loop.ll`.
+- Implemented `@ip_combiner_solve_all_opt` (`src/combiner/combiner.ll`) and multi-solution `---`-delimited formatting in `src/loop/loop.ll` when `--all-opt` (`settings->flags & 2`) is set.
+- Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 76,280 B, `test_all.ll`, `test_gpu.mlir`).

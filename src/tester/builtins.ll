@@ -30,7 +30,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 declare ptr @ip_kb_pred_info(ptr, i32)

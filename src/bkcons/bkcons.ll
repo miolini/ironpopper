@@ -29,7 +29,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 ; Per-predicate flags bitmask:

@@ -28,7 +28,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 %IpLiteral = type {
@@ -1651,6 +1652,99 @@ body:
 step:
   %pi.next = add i32 %pi, 1
   br label %loop
+
+ret.true:
+  ret i1 true
+
+ret.false:
+  ret i1 false
+}
+
+; Functional check (`functional.` bias directive):
+; Returns true iff for every positive example (in_args, expected_out), %prog does NOT
+; entail any other output symbol != expected_out for the same in_args.
+define i1 @ip_tester_is_functional(ptr %kb, ptr %prog) {
+entry:
+  %p_hpid = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 7
+  %p_har = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 8
+  %p_npos = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 10
+  %p_pos_args = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 9
+  %hpid = load i32, ptr %p_hpid, align 4
+  %har = load i32, ptr %p_har, align 4
+  %npos = load i32, ptr %p_npos, align 4
+  %pos_args = load ptr, ptr %p_pos_args, align 8
+  %too_small = icmp slt i32 %har, 2
+  br i1 %too_small, label %ret.true, label %find.out
+
+find.out:
+  %hinfo = call ptr @ip_kb_pred_info(ptr %kb, i32 %hpid)
+  %p_hd = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 5
+  %hd = load i32, ptr %p_hd, align 4
+  %has_d = icmp ne i32 %hd, 0
+  %def_out = sub i32 %har, 1
+  br i1 %has_d, label %dir.loop, label %run.init
+
+dir.loop:
+  %dk = phi i32 [ 0, %find.out ], [ %dk.next, %dir.step ]
+  %dm = icmp slt i32 %dk, %har
+  br i1 %dm, label %dir.body, label %run.init
+
+dir.body:
+  %p_da = getelementptr inbounds %IpPredInfo, ptr %hinfo, i32 0, i32 7, i32 %dk
+  %da = load i32, ptr %p_da, align 4
+  %is_out = icmp eq i32 %da, 2
+  br i1 %is_out, label %run.init, label %dir.step
+
+dir.step:
+  %dk.next = add i32 %dk, 1
+  br label %dir.loop
+
+run.init:
+  %out_idx = phi i32 [ %def_out, %find.out ], [ %def_out, %dir.loop ], [ %dk, %dir.body ]
+  %p_nsyms = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 1, i32 2
+  %nsyms0 = load i32, ptr %p_nsyms, align 4
+  %cap_lim = icmp sgt i32 %nsyms0, 256
+  %nsyms = select i1 %cap_lim, i32 256, i32 %nsyms0
+  %alt = alloca [8 x i32], align 4
+  %har64 = zext i32 %har to i64
+  %cp_bytes = shl i64 %har64, 2
+  br label %ex.loop
+
+ex.loop:
+  %ei = phi i32 [ 0, %run.init ], [ %ei.next, %ex.step ]
+  %em = icmp slt i32 %ei, %npos
+  br i1 %em, label %ex.body, label %ret.true
+
+ex.body:
+  %ei64 = zext i32 %ei to i64
+  %off = mul i64 %ei64, %har64
+  %src = getelementptr inbounds i32, ptr %pos_args, i64 %off
+  call void @llvm.memcpy.p0.p0.i64(ptr %alt, ptr %src, i64 %cp_bytes, i1 false)
+  %p_exp = getelementptr inbounds [8 x i32], ptr %alt, i32 0, i32 %out_idx
+  %exp_v = load i32, ptr %p_exp, align 4
+  br label %sym.loop
+
+sym.loop:
+  %si = phi i32 [ 0, %ex.body ], [ %si.next, %sym.step ]
+  %sm = icmp slt i32 %si, %nsyms
+  br i1 %sm, label %sym.body, label %ex.step
+
+sym.body:
+  %same = icmp eq i32 %si, %exp_v
+  br i1 %same, label %sym.step, label %sym.test
+
+sym.test:
+  store i32 %si, ptr %p_exp, align 4
+  %bad = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %alt)
+  br i1 %bad, label %ret.false, label %sym.step
+
+sym.step:
+  %si.next = add i32 %si, 1
+  br label %sym.loop
+
+ex.step:
+  %ei.next = add i32 %ei, 1
+  br label %ex.loop
 
 ret.true:
   ret i1 true

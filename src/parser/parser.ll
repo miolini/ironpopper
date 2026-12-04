@@ -28,7 +28,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 %IpLexer = type {
@@ -56,6 +57,10 @@ declare i1  @ip_bytes_eq(ptr, i64, ptr, i64)
 @.str.max_body         = private unnamed_addr constant [8 x i8]  c"max_body"
 @.str.max_clauses      = private unnamed_addr constant [11 x i8] c"max_clauses"
 @.str.max_rules        = private unnamed_addr constant [9 x i8]  c"max_rules"
+@.str.max_literals     = private unnamed_addr constant [12 x i8] c"max_literals"
+@.str.non_datalog      = private unnamed_addr constant [11 x i8] c"non_datalog"
+@.str.allow_singletons = private unnamed_addr constant [16 x i8] c"allow_singletons"
+@.str.functional       = private unnamed_addr constant [10 x i8] c"functional"
 @.str.enable_recursion = private unnamed_addr constant [16 x i8] c"enable_recursion"
 @.str.enable_pi        = private unnamed_addr constant [9 x i8]  c"enable_pi"
 @.str.unique_type      = private unnamed_addr constant [11 x i8] c"unique_type"
@@ -841,10 +846,14 @@ chk.mc:
 
 chk.mr:
   %is_mr = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.max_rules, i64 9)
-  br i1 %is_mr, label %parse.int.opt, label %chk.rec
+  br i1 %is_mr, label %parse.int.opt, label %chk.ml
+
+chk.ml:
+  %is_ml = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.max_literals, i64 12)
+  br i1 %is_ml, label %parse.int.opt, label %chk.rec
 
 parse.int.opt:
-  %opt_kind = phi i32 [ 0, %chk.mv ], [ 1, %chk.mb ], [ 2, %chk.mc ], [ 2, %chk.mr ]
+  %opt_kind = phi i32 [ 0, %chk.mv ], [ 1, %chk.mb ], [ 2, %chk.mc ], [ 2, %chk.mr ], [ 3, %chk.ml ]
   %io1 = call i1 @lex_expect(ptr %lex, i8 40)
   %io2 = call i1 @lex_read_term(ptr %lex, ptr %s1)
   %io3 = call i1 @lex_expect(ptr %lex, i8 41)
@@ -861,6 +870,7 @@ store.int.opt:
     i32 0, label %set.mv
     i32 1, label %set.mb
     i32 2, label %set.mc
+    i32 3, label %set.ml
   ]
 
 set.mv:
@@ -876,6 +886,11 @@ set.mb:
 set.mc:
   %p_mc = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 17
   store i32 %ival, ptr %p_mc, align 4
+  br label %stmt.loop
+
+set.ml:
+  %p_ml = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 25
+  store i32 %ival, ptr %p_ml, align 4
   br label %stmt.loop
 
 chk.rec:
@@ -931,7 +946,28 @@ set.ut.bit:
 
 chk.oo:
   %is_oo = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.only_once, i64 9)
-  br i1 %is_oo, label %parse.oo, label %skip.stmt
+  br i1 %is_oo, label %parse.oo, label %chk.nd
+
+chk.nd:
+  %is_nd = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.non_datalog, i64 11)
+  br i1 %is_nd, label %set.bflag, label %chk.as
+
+chk.as:
+  %is_as = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.allow_singletons, i64 16)
+  br i1 %is_as, label %set.bflag, label %chk.fn
+
+chk.fn:
+  %is_fn = call i1 @ip_bytes_eq(ptr %kptr, i64 %klen, ptr @.str.functional, i64 10)
+  br i1 %is_fn, label %set.bflag, label %skip.stmt
+
+set.bflag:
+  %bf_bit = phi i32 [ 1, %chk.nd ], [ 2, %chk.as ], [ 4, %chk.fn ]
+  %p_bf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
+  %old_bf = load i32, ptr %p_bf, align 4
+  %new_bf = or i32 %old_bf, %bf_bit
+  store i32 %new_bf, ptr %p_bf, align 4
+  %bfd = call i1 @lex_expect(ptr %lex, i8 46)
+  br label %stmt.loop
 
 parse.oo:
   %oo1 = call i1 @lex_expect(ptr %lex, i8 40)

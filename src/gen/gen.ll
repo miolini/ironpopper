@@ -23,7 +23,8 @@
   ptr, i32, i32,
   ptr, i32, i32,
   i32, i32, i32, i32, i32, i32,
-  ptr, i32, i32
+  ptr, i32, i32,
+  i32, i32, ptr, i32, i32, i32
 }
 
 %IpLiteral = type {
@@ -666,13 +667,25 @@ err.oom:
 
 ; Check if every body literal in %clause is connected to the head variables (0..head_ar-1),
 ; AND every head variable appears in the body (%used_vars).
-define internal i1 @clause_is_connected(ptr %clause, i32 %head_ar, i32 %used_vars) {
+; bias_flags: bit0 = non_datalog (skip all-head-vars-in-body check), bit1 = allow_singletons (skip connectedness).
+define internal i1 @clause_is_connected(ptr %clause, i32 %head_ar, i32 %used_vars, i32 %bias_flags) {
 entry:
   %one_sh = shl i32 1, %head_ar
   %hmask = sub i32 %one_sh, 1
+  %nd_b = and i32 %bias_flags, 1
+  %is_nd = icmp ne i32 %nd_b, 0
   %h_inter = and i32 %used_vars, %hmask
   %all_h_used = icmp eq i32 %h_inter, %hmask
-  br i1 %all_h_used, label %fix.init, label %ret.false
+  %h_ok = or i1 %is_nd, %all_h_used
+  br i1 %h_ok, label %chk.as, label %ret.false
+
+chk.as:
+  %as_b = and i32 %bias_flags, 2
+  %is_as = icmp ne i32 %as_b, 0
+  br i1 %is_as, label %ret.true.as, label %fix.init
+
+ret.true.as:
+  ret i1 true
 
 fix.init:
   %p_nb = getelementptr inbounds %IpClause, ptr %clause, i32 0, i32 1
@@ -1185,7 +1198,9 @@ push.depth:
   br label %dfs.loop
 
 leaf.check:
-  %conn = call i1 @clause_is_connected(ptr %cur_clause, i32 %har, i32 %uv_run)
+  %p_kbf = getelementptr inbounds %IpKB, ptr %kb, i32 0, i32 24
+  %kbf = load i32, ptr %p_kbf, align 4
+  %conn = call i1 @clause_is_connected(ptr %cur_clause, i32 %har, i32 %uv_run, i32 %kbf)
   br i1 %conn, label %leaf.dir.check, label %dfs.loop
 
 leaf.dir.check:
