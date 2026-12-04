@@ -172,4 +172,63 @@ typedef struct {
 bool ip_tester_entails(IpKB *kb, const IpProgram *prog, int32_t pred_id, int32_t arity, const int32_t *args);
 void ip_tester_test_prog(IpKB *kb, const IpProgram *prog, IpTestResult *out_res, bool stop_on_neg);
 
+/* BK Constraints API (src/bkcons/bkcons.ll) */
+typedef struct {
+    int32_t  num_preds;
+    int32_t  pad;
+    int32_t *pred_flags;
+    uint8_t *disjoint_unary;
+} IpBkCons;
+
+int32_t ip_bkcons_infer(IpKB *kb, IpBkCons *bkcons);
+int32_t ip_bkcons_flags(const IpBkCons *bkcons, int32_t pred_id);
+bool    ip_bkcons_unary_disjoint(const IpBkCons *bkcons, int32_t p1, int32_t p2);
+
+/* Pruning / Subsumption API (src/prune/prune.ll) */
+typedef struct {
+    uint64_t  pred_mask;
+    int32_t   head_arity;
+    int32_t   num_body;
+    IpLiteral body[12];
+} IpNogood;
+
+typedef struct {
+    IpArena  *arena;
+    IpNogood *nogoods;
+    int32_t   count;
+    int32_t   cap;
+} IpPruneStore;
+
+uint64_t ip_clause_pred_mask(const IpClause *clause);
+bool     ip_prune_subsumes(const IpLiteral *pat_body, int32_t pat_nb, int32_t head_arity, const IpClause *cand_clause);
+int32_t  ip_prune_init(IpPruneStore *store, IpArena *arena, int32_t init_cap);
+int32_t  ip_prune_add_nogood(IpPruneStore *store, const IpClause *clause);
+bool     ip_prune_is_pruned(const IpPruneStore *store, const IpClause *cand_clause, uint64_t cand_mask);
+
+/* Hypothesis Generator API (src/gen/gen.ll) */
+typedef struct {
+    IpLiteral *pool;
+    int32_t    pool_size;
+    int32_t    head_pred_id;
+    int32_t    head_arity;
+    int32_t    max_vars;
+    int32_t    max_body;
+    int32_t    allow_rec;
+    int32_t    target_len;
+    int32_t    depth;
+    int32_t    initialized;
+    int32_t    next_idx[12];
+    int32_t    max_var[13];
+    int32_t    used_vars[13];
+    uint64_t   pred_mask[13];
+    int32_t    var_types[13][16];
+    IpClause   cur_clause;
+} IpGenState;
+
+int32_t ip_gen_init(IpGenState *gen, IpKB *kb, const IpBkCons *bkcons,
+                    int32_t head_pid, int32_t head_ar,
+                    int32_t max_vars, int32_t max_body, int32_t allow_rec);
+bool    ip_gen_next_clause(IpGenState *gen, IpKB *kb, const IpBkCons *bkcons,
+                           const IpPruneStore *prune, IpClause *out_clause);
+
 #endif /* IRONPOPPER_H */

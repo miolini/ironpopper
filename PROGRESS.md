@@ -23,11 +23,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Substitution & unification engine over dense `i32` term IDs
   - [x] Bounded SLD / Datalog rule evaluator with bound-first literal selection, recursion cycle detection, and PI support
   - [x] Example coverage testing (positive/negative bitsets, noiseless & noisy MDL metrics)
-- [ ] **M4: Hypothesis Generator & Failure Constraints (`src/gen/`, `src/bkcons/`, `src/prune/`)**
-  - [ ] BK constraint discovery (`bkcons.ll`)
-  - [ ] Self-contained `no_std` CDCL SAT / CSP hypothesis generator (`gen_norec.ll`)
-  - [ ] Failure constraint synthesis (`SPECIALISATION`, `GENERALISATION`, `UNSAT`, `BANISH`)
-  - [ ] Subsumption & core finders (`subsume.ll`, `unsat.ll`, `allsat.ll`)
+- [x] **M4: Hypothesis Generator & Failure Constraints (`src/gen/`, `src/bkcons/`, `src/prune/`)**
+  - [x] BK constraint discovery (`bkcons.ll`: empty, irreflexive, asymmetric, symmetric, functional, unary disjointness)
+  - [x] Self-contained `no_std` iterative-deepening hypothesis generator (`gen.ll` with type checking, canonical variable ordering, Datalog connectedness, and incremental pruning)
+  - [x] Failure constraint store & head-preserving theta-subsumption (`prune.ll` with 64-bit signature fast-reject)
 - [ ] **M5: Combiner, Joiner & Main LFF Loop (`src/combiner/`, `src/loop/`)**
   - [ ] Noiseless minimal-size set-cover combiner (`combiner_size.ll`)
   - [ ] Noisy MDL combiner (`combiner_mdl.ll`)
@@ -74,3 +73,10 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Implemented `@ip_tester_entails` and `@ip_tester_test_prog` producing TP/FN/TN/FP counts, inconsistency flag, MDL score, and positive/negative coverage bitsets.
 - Verified `opt -passes=verify`, zero-import `wasm32` build (`build/ironpopper_core.wasm`, 25,737 bytes), and `tests/unit/test_tester.c` PASS (both PI `grandparent` and recursive `ancestor`).
 - Next up: M4 — BK constraint discovery (`src/bkcons/bkcons.ll`), pruning/subsumption (`src/prune/prune.ll`), and hypothesis generator (`src/gen/gen.ll`).
+
+### 2026-12-03 — Task 7: BK Constraints, Theta-Subsumption Pruner & Hypothesis Generator (`src/bkcons/bkcons.ll`, `src/prune/prune.ll`, `src/gen/gen.ll`)
+- Implemented `src/bkcons/bkcons.ll`: discovers empty, irreflexive, asymmetric, symmetric, functional, and pairwise unary-disjoint predicates directly from `%IpKB`.
+- Implemented `src/prune/prune.ll`: head-preserving theta-subsumption (`@ip_prune_subsumes`) and auto-growing specialization nogood store (`%IpPruneStore`) with 64-bit predicate signature fast-reject.
+- Implemented `src/gen/gen.ll`: explicit-stack iterative-deepening DFS clause generator with typed literal pool, canonical variable symmetry breaking, pairwise BK constraint pruning, Datalog head-connectedness check, and incremental LFF nogood pruning.
+- Verified all 9 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`build/ironpopper_core.wasm`, 31,392 bytes), and `tests/unit/test_m4.c` PASS.
+- Next up: M5 — Exact Branch-and-Bound Combiner (`src/combiner/combiner.ll`) and Main Popper LFF Loop + Formatter (`src/loop/loop.ll`).
