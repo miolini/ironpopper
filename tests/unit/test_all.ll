@@ -58,7 +58,21 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 @dl_exs  = private unnamed_addr constant [113 x i8] c"pos(f([1, 2, 3],[1, 2])).\0Apos(f([4, 5, 6, 7],[4, 5, 6])).\0Aneg(f([1, 2, 3],[1, 2, 3])).\0Aneg(f([1, 2, 3],[2, 3])).\0A"
 @dl_bias = private unnamed_addr constant [400 x i8] c"enable_recursion.\0Amax_body(4).\0Amax_vars(5).\0Ahead_pred(f,2).\0Abody_pred(head,2).\0Abody_pred(tail,2).\0Abody_pred(empty,1).\0Abody_pred(append_,3).\0Atype(f,(list,list)).\0Atype(head,(list,element)).\0Atype(tail,(list,list)).\0Atype(empty,(list,)).\0Atype(append_,(element,list,list)).\0Adirection(f,(in,out)).\0Adirection(head,(in,out)).\0Adirection(tail,(in,out)).\0Adirection(empty,(out,)).\0Adirection(append_,(in,in,out)).\0A"
 
-@msg_pass = private unnamed_addr constant [85 x i8] c"test_all (100%% LLVM IR): PASS (arena, bitset, PI, rec, robots, bk_rules, droplast)\0A\00"
+; Test 6: 2-recursive 3-clause program with unary KB fact empty([]) + prepend (synthesis-filter)
+@flt_exs  = private unnamed_addr constant [126 x i8] c"pos(f([2,3,4],[2,4])).\0Apos(f([1,6],[6])).\0Apos(f([3,5],[])).\0Aneg(f([2,3,4],[2,3,4])).\0Aneg(f([1,6],[1,6])).\0Aneg(f([2,3,4],[])).\0A"
+@flt_bk   = private unnamed_addr constant [11 x i8]  c"empty([]).\0A"
+@flt_bias = private unnamed_addr constant [581 x i8] c"enable_recursion.\0Amax_body(5).\0Amax_vars(5).\0Ahead_pred(f,2).\0Abody_pred(head,2).\0Abody_pred(tail,2).\0Abody_pred(empty,1).\0Abody_pred(even,1).\0Abody_pred(odd,1).\0Abody_pred(prepend,3).\0Atype(f,(list,list)).\0Atype(head,(list,element)).\0Atype(tail,(list,list)).\0Atype(empty,(list,)).\0Atype(even,(element,)).\0Atype(odd,(element,)).\0Atype(prepend,(element,list,list)).\0Adirection(f,(in,out)).\0Adirection(head,(in,out)).\0Adirection(tail,(in,out)).\0Adirection(empty,(out,)).\0Adirection(even,(in,)).\0Adirection(odd,(in,)).\0Adirection(prepend,(in,in,out)).\0Aonly_once(head).\0Aonly_once(tail).\0Aonly_once(prepend).\0A"
+
+; Test 7: Noisy MDL + Recursion (noisy-dropk: 11 clean pos + 1 noisy pos, 5 clean neg + 1 noisy neg)
+@nr_exs  = private unnamed_addr constant [450 x i8] c"pos(f([1,2,3],1,[2,3])).\0Apos(f([3,4,5],1,[4,5])).\0Apos(f([5,6,7],1,[6,7])).\0Apos(f([7,8],1,[8])).\0Apos(f([9,10],1,[10])).\0Apos(f([4,5,6],2,[6])).\0Apos(f([1,2,3,4],2,[3,4])).\0Apos(f([5,6,7,8],2,[7,8])).\0Apos(f([2,4,6,8],2,[6,8])).\0Apos(f([3,5,7,9],2,[7,9])).\0Apos(f([1,3,5,7],2,[5,7])).\0Apos(f([1,2],1,[1,2])).\0Aneg(f([1,2,3],1,[1,2,3])).\0Aneg(f([4,5,6],2,[5,6])).\0Aneg(f([5,6,7],2,[6,7])).\0Aneg(f([7,8],1,[7,8])).\0Aneg(f([9,10],1,[9,10])).\0Aneg(f([2,3,4],1,[3,4])).\0A"
+@nr_bias = private unnamed_addr constant [320 x i8] c"enable_recursion.\0Amax_body(3).\0Amax_vars(5).\0Ahead_pred(f,3).\0Abody_pred(tail,2).\0Abody_pred(decrement,2).\0Abody_pred(one,1).\0Atype(f,(list,int,list)).\0Atype(tail,(list,list)).\0Atype(decrement,(int,int)).\0Atype(one,(int,)).\0Adirection(f,(in,in,out)).\0Adirection(tail,(in,out)).\0Adirection(decrement,(in,out)).\0Adirection(one,(in,)).\0A"
+
+; Test 8: Joiner (-j)
+@jn_exs  = private unnamed_addr constant [52 x i8]  c"pos(f(a,b)).\0Apos(f(c,d)).\0Aneg(f(a,d)).\0Aneg(f(c,b)).\0A"
+@jn_bk   = private unnamed_addr constant [56 x i8]  c"p(a,x).\0Ap(c,y).\0Aq(x,b).\0Aq(y,d).\0Ar(a).\0Ar(c).\0As(b).\0As(d).\0A"
+@jn_bias = private unnamed_addr constant [106 x i8] c"max_body(2).\0Amax_vars(3).\0Ahead_pred(f,2).\0Abody_pred(p,2).\0Abody_pred(q,2).\0Abody_pred(r,1).\0Abody_pred(s,1).\0A"
+
+@msg_pass = private unnamed_addr constant [112 x i8] c"test_all (100%% LLVM IR): PASS (arena, bitset, PI, rec, robots, bk_rules, droplast, filter, noisy_rec, joiner)\0A\00"
 @msg_fail = private unnamed_addr constant [33 x i8] c"test_all (LLVM IR): FAIL at #%d\0A\00"
 
 define i32 @main() {
@@ -195,7 +209,62 @@ t.droplast:
   %dl_a = and i1 %dl_o1, %dl_o2
   %dl_b = and i1 %dl_o3, %dl_o4
   %dl_ok = and i1 %dl_a, %dl_b
-  br i1 %dl_ok, label %pass, label %fail.7
+  br i1 %dl_ok, label %t.filter, label %fail.7
+
+  ; ---- 7. Test synthesis-filter (2-recursive 3-clause + empty([]) KB fact + prepend, Size: 14) ----
+t.filter:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_fl = call i32 @ip_solve(ptr @flt_exs, i64 126, ptr @flt_bk, i64 11, ptr @flt_bias, i64 581,
+                              ptr %set, ptr %mem, i64 16777216, ptr %out, i64 65536, ptr %res)
+  %tp6 = load i32, ptr %p_tp1, align 4
+  %fp6 = load i32, ptr %p_fp1, align 4
+  %sz6 = load i32, ptr %p_sz1, align 4
+  %fl_o1 = icmp eq i32 %rc_fl, 0
+  %fl_o2 = icmp eq i32 %tp6, 3
+  %fl_o3 = icmp eq i32 %fp6, 0
+  %fl_o4 = icmp sle i32 %sz6, 14
+  %fl_a = and i1 %fl_o1, %fl_o2
+  %fl_b = and i1 %fl_o3, %fl_o4
+  %fl_ok = and i1 %fl_a, %fl_b
+  br i1 %fl_ok, label %t.noisy_rec, label %fail.8
+
+  ; ---- 8. Test noisy-dropk (Noisy MDL + Recursion, TP:11, FP:1, Size:7) ----
+t.noisy_rec:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %p_sn = getelementptr inbounds %IpSettings, ptr %set, i32 0, i32 3
+  store i32 1, ptr %p_sn, align 4
+  %rc_nr = call i32 @ip_solve(ptr @nr_exs, i64 450, ptr @rb_bk, i64 1, ptr @nr_bias, i64 320,
+                              ptr %set, ptr %mem, i64 16777216, ptr %out, i64 65536, ptr %res)
+  %tp7 = load i32, ptr %p_tp1, align 4
+  %fp7 = load i32, ptr %p_fp1, align 4
+  %sz7 = load i32, ptr %p_sz1, align 4
+  %nr_o1 = icmp eq i32 %rc_nr, 0
+  %nr_o2 = icmp eq i32 %tp7, 11
+  %nr_o3 = icmp eq i32 %fp7, 1
+  %nr_o4 = icmp eq i32 %sz7, 7
+  %nr_a = and i1 %nr_o1, %nr_o2
+  %nr_b = and i1 %nr_o3, %nr_o4
+  %nr_ok = and i1 %nr_a, %nr_b
+  br i1 %nr_ok, label %t.joiner, label %fail.9
+
+  ; ---- 9. Test joiner (-j, TP:2, FP:0) ----
+t.joiner:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %p_sf = getelementptr inbounds %IpSettings, ptr %set, i32 0, i32 9
+  store i32 1, ptr %p_sf, align 4
+  %rc_jn = call i32 @ip_solve(ptr @jn_exs, i64 52, ptr @jn_bk, i64 56, ptr @jn_bias, i64 106,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp8 = load i32, ptr %p_tp1, align 4
+  %fp8 = load i32, ptr %p_fp1, align 4
+  %jn_o1 = icmp eq i32 %rc_jn, 0
+  %jn_o2 = icmp eq i32 %tp8, 2
+  %jn_o3 = icmp eq i32 %fp8, 0
+  %jn_a = and i1 %jn_o1, %jn_o2
+  %jn_ok = and i1 %jn_a, %jn_o3
+  br i1 %jn_ok, label %pass, label %fail.10
 
 pass:
   %pp = call i32 (ptr, ...) @printf(ptr @msg_pass)
@@ -224,4 +293,13 @@ fail.6:
 fail.7:
   %pf7 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 7)
   ret i32 7
+fail.8:
+  %pf8 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 8)
+  ret i32 8
+fail.9:
+  %pf9 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 9)
+  ret i32 9
+fail.10:
+  %pf10 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 10)
+  ret i32 10
 }

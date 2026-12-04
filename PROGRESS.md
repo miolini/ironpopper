@@ -366,3 +366,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Audited all `bias.pl` directives across all 51 upstream Popper 5.0.0 examples: all 11 directives (`head_pred`, `body_pred`, `type`, `direction`, `unique_type`, `only_once`, `max_vars`, `max_body`, `max_clauses`, `enable_recursion`, `enable_pi`) are implemented in `src/parser/parser.ll`, and optional/extra directives cleanly skip to `.`.
 - Added `sum/3` (alias of `add/3`, kind 28) and `leq/2` (integer `<=`, kind 30) to `src/tester/builtins.ll` for complete arithmetic builtin parity.
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 73,322 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 37: Regression Tests (`filter`, `noisy_rec`, `joiner`), 51/51 Parity Docs & Full Clean Verification
+- Expanded `tests/unit/test_all.ll` from 7 to **10 end-to-end LLVM IR tests**, adding regression coverage for:
+  - `filter` (2-recursive 3-clause program with unary KB fact `empty([])` + `prepend` + `only_once`)
+  - `noisy_rec` (noisy MDL + recursion `dropk`, `TP:11, FP:1, Size:7`)
+  - `joiner` (`-j` multi-literal joined rule)
+- Updated `README.md` with the **51 / 51 Upstream Popper 5.0.0 Parity** domain summary table and updated multi-target footprint.
+- Verified `make clean && make all test`: all 14 `no_std` core `.ll` modules (`opt -passes=verify`), zero-import `wasm32` (`73,322 B`), 100% LLVM IR CLI (`build/ironpopper`), MLIR GPU SPIR-V / NVPTX `sm_80` / AMDGPU `gfx1100`, `test_gpu.mlir`, and all 10 tests in `test_all.ll` PASS. Confirmed `git ls-files` contains exclusively `.ll`, `.mlir`, `Makefile`, `.gitignore`, and `.md` files.

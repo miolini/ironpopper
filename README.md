@@ -118,11 +118,28 @@ All 14 core LLVM IR modules under `src/` pass `opt -passes=verify` and compile c
 
 | Target Triple | Artifact | Size |
 | :--- | :--- | :---: |
-| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` | 61 KB |
-| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | 67 KB |
-| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 65 KB |
-| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | 81 KB |
-| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | 75 KB |
+| `arm64-apple-darwin` (Native) | `build/ironpopper_core.native.o` | ~68 KB |
+| `x86_64-unknown-linux-gnu` | `build/ironpopper_core.x86_64.o` | ~74 KB |
+| `wasm32-unknown-unknown` (0 imports) | `build/ironpopper_core.wasm` | 73 KB |
+| `riscv32-unknown-none-elf` | `build/ironpopper_core.riscv32.o` | ~88 KB |
+| `thumbv7em-none-eabi` (Cortex-M) | `build/ironpopper_core.thumbv7em.o` | ~82 KB |
+
+### Full Upstream Popper 5.0.0 Parity (**51 / 51 Examples Solved**)
+
+IronPopper solves **all 51 / 51** examples from the upstream [Popper 5.0.0](https://github.com/logic-and-learning-lab/Popper) benchmark suite across every domain family:
+
+| Domain Family | Solved | Key Capabilities Exercised |
+| :--- | :---: | :--- |
+| **IGGP** (`iggp-*`: `polgrimage`, `sokoban`, `eight-puzzle`, `buttons`, `farming`, `horseshoe`, `hextforthree`, `connect4team`, `dont-touch`, `ultimatium`, `minimal-decay`, etc.) | **17 / 17** | Type-reachability pruning, 3-pass rare-head-arg0-first literal ordering, coverage-deduped joiner (`-j`), 1k–25k example scaling |
+| **Program Synthesis** (`synthesis-*`: `alleven`, `contains`, `dropk`, `droplast`, `evens`, `filter`, `finddupl`, `last`, `length`, `reverse`) | **10 / 10** | Functional/recursive output evaluation, multi-arg normalized cycle detection, unary KB fact binding, 2-recursive 3-clause pair search, list/arithmetic builtins |
+| **Noisy MDL** (`noisy-*`: `alzheimer_*`, `dropk-20`, `wn18rr1`, `wn18rr3`, `zendo`, `trains`, etc.) | **9 / 9** | Exact Popper MDL (`fn + fp + size`), noisy + recursion joint search (`@ip_rec_joint_search_noisy`), noisy early-exit pruning |
+| **Trains** (`trains1`–`trains4`) | **4 / 4** | Multi-clause noiseless set-cover combiner, LFF specialization/generalization pruning |
+| **Zendo** (`zendo1`–`zendo3`) | **3 / 3** | Multi-literal joiner (`-j`), relational BK rules |
+| **1D-ARC** (`1d_pcopy_1c`, `1d_flip`) | **2 / 2** | 3-pass literal ordering + joiner (`-j`) |
+| **Robots** (`robots-linear`, `robots-recursion`) | **2 / 2** | Compound terms (`w(X,Y)`), directions, 128-deep recursive trajectories |
+| **Kinship** (`kinship-pi`, `kinship-ancestor`) | **2 / 2** | Predicate invention (`--pi`) and recursive clauses (`-r`) |
+| **Other** (`andersen`, `imdb3`) | **2 / 2** | Recursive program analysis & relational learning |
+| **Total Upstream Popper 5.0.0 Suite** | **51 / 51** | **100% pure `no_std` LLVM IR + MLIR** |
 
 ### GPU Compute Backends via MLIR (`src/gpu/kernels.mlir`)
 
