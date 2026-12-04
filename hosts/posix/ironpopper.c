@@ -3,7 +3,16 @@
 #include <stdint.h>
 #include <string.h>
 #include <stdbool.h>
+#include <signal.h>
+#include <unistd.h>
 #include "ironpopper.h"
+
+static void on_alarm(int sig) {
+    (void)sig;
+    const char msg[] = "TIMEOUT EXCEEDED\n";
+    (void)write(2, msg, sizeof(msg) - 1);
+    _exit(124);
+}
 
 static uint8_t *read_file_all(const char *path, uint64_t *out_len) {
     FILE *f = fopen(path, "rb");
@@ -26,11 +35,17 @@ static void usage(const char *prog) {
         "Usage: %s [options] <problem_dir>\n"
         "Options:\n"
         "  --noisy, -n           Learn from noisy data using MDL\n"
+        "  --recursion, -r       Enable recursive hypotheses\n"
+        "  --pi                  Enable predicate invention\n"
+        "  --joiner, -j          Enable greedy joiner\n"
+        "  --all-opt             Enable all-opt mode\n"
         "  --max-vars N          Maximum variables per rule\n"
         "  --max-body N          Maximum body literals per rule\n"
         "  --max-rules N         Maximum rules in hypothesis\n"
+        "  --timeout N           Wall-clock timeout in seconds\n"
         "  --timeout-steps N     Deterministic candidate program limit\n"
         "  --arena-mb N          Arena size in MiB (default: 32)\n"
+        "  -v, -vv, -vvv         Increase verbosity\n"
         "  --stats               Print extra stats (programs tested, arena peak)\n",
         prog);
 }
@@ -39,18 +54,38 @@ int main(int argc, char **argv) {
     IpSettings set;
     memset(&set, 0, sizeof(set));
     uint64_t arena_mb = 32;
+    unsigned int timeout_sec = 0;
     bool show_stats = false;
     const char *dir = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--noisy") == 0 || strcmp(argv[i], "-n") == 0) {
             set.noisy = 1;
+        } else if (strcmp(argv[i], "--recursion") == 0 || strcmp(argv[i], "-r") == 0) {
+            set.enable_recursion = 1;
+        } else if (strcmp(argv[i], "--pi") == 0) {
+            set.enable_pi = 1;
+        } else if (strcmp(argv[i], "--joiner") == 0 || strcmp(argv[i], "-j") == 0) {
+            set.flags |= 1;
+        } else if (strcmp(argv[i], "--all-opt") == 0) {
+            set.flags |= 2;
+        } else if (strcmp(argv[i], "-v") == 0) {
+            set.verbosity += 1;
+            show_stats = true;
+        } else if (strcmp(argv[i], "-vv") == 0) {
+            set.verbosity += 2;
+            show_stats = true;
+        } else if (strcmp(argv[i], "-vvv") == 0) {
+            set.verbosity += 3;
+            show_stats = true;
         } else if (strcmp(argv[i], "--max-vars") == 0 && i + 1 < argc) {
             set.max_vars = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--max-body") == 0 && i + 1 < argc) {
             set.max_body = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--max-rules") == 0 && i + 1 < argc) {
             set.max_rules = atoi(argv[++i]);
+        } else if (strcmp(argv[i], "--timeout") == 0 && i + 1 < argc) {
+            timeout_sec = (unsigned int)atoi(argv[++i]);
         } else if (strcmp(argv[i], "--timeout-steps") == 0 && i + 1 < argc) {
             set.timeout_steps = atoi(argv[++i]);
         } else if (strcmp(argv[i], "--arena-mb") == 0 && i + 1 < argc) {
@@ -67,6 +102,11 @@ int main(int argc, char **argv) {
             usage(argv[0]);
             return 2;
         }
+    }
+
+    if (timeout_sec > 0) {
+        signal(SIGALRM, on_alarm);
+        alarm(timeout_sec);
     }
 
     if (!dir) {

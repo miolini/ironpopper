@@ -1021,17 +1021,42 @@ clr.pbs:
 
 chk.nbs:
   %has_nbs = icmp ne ptr %nbs, null
-  br i1 %has_nbs, label %clr.nbs, label %pos.loop
+  br i1 %has_nbs, label %clr.nbs, label %probe.check
 
 clr.nbs:
   %nnw = call i32 @ip_bitset_words(i32 %nneg)
   call void @ip_bitset_clear(ptr %nbs, i32 %nnw)
+  br label %probe.check
+
+; Fast 3-point positive probe when require_all_pos == true (checks last and middle pos first!)
+probe.check:
+  %use_probe0 = icmp sge i32 %npos, 4
+  %use_probe = and i1 %require_all_pos, %use_probe0
+  br i1 %use_probe, label %probe.last, label %pos.loop.entry
+
+probe.last:
+  %last_i = sub i32 %npos, 1
+  %last64 = zext i32 %last_i to i64
+  %last_off = mul i64 %last64, %har64
+  %last_args = getelementptr inbounds i32, ptr %pos_args, i64 %last_off
+  %ok_last = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %last_args)
+  br i1 %ok_last, label %probe.mid, label %finish.miss_pos
+
+probe.mid:
+  %mid_i = lshr i32 %npos, 1
+  %mid64 = zext i32 %mid_i to i64
+  %mid_off = mul i64 %mid64, %har64
+  %mid_args = getelementptr inbounds i32, ptr %pos_args, i64 %mid_off
+  %ok_mid = call i1 @ip_tester_entails(ptr %kb, ptr %prog, i32 %hpid, i32 %har, ptr %mid_args)
+  br i1 %ok_mid, label %pos.loop.entry, label %finish.miss_pos
+
+pos.loop.entry:
   br label %pos.loop
 
 ; Test positive examples
 pos.loop:
-  %pi = phi i32 [ 0, %chk.nbs ], [ 0, %clr.nbs ], [ %pi.next, %pos.step ]
-  %tp = phi i32 [ 0, %chk.nbs ], [ 0, %clr.nbs ], [ %tp.next, %pos.step ]
+  %pi = phi i32 [ 0, %pos.loop.entry ], [ %pi.next, %pos.step ]
+  %tp = phi i32 [ 0, %pos.loop.entry ], [ %tp.next, %pos.step ]
   %pmore = icmp slt i32 %pi, %npos
   br i1 %pmore, label %pos.body, label %neg.loop.init
 

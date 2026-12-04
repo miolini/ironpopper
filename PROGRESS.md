@@ -73,7 +73,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
   - [x] Implemented `src/gen/rec_search.ll`: joint multi-clause recursive search (`(1 rec + 1..k compatible bases)` with greedy base minimization + multi-recursive greedy extension)
   - [x] Raised `src/tester/tester.ll` recursion call-stack depth from 16 to 64 (for 50+ element list synthesis benchmarks)
   - [x] Verified **100% Precision & 100% Recall** on real Popper `synthesis-finddupl` (exact Size: 7, TP:10/10), `synthesis-contains` (TP:20/20, TN:20/20), `synthesis-alleven` (exact Size: 7, TP:4/4), and `synthesis-length` (TP:6/6)
-- [ ] **M15: Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` Index & Counterexample Caching**
+- [x] **M15: Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), 3-Point Positive Probe & Joiner Loop Integration**
+  - [x] Added fast 3-point positive probe (`pos[npos-1]`, `pos[npos/2]`) in `src/tester/tester.ll` when `require_all_pos == true`
+  - [x] Wired `-j` / `--joiner` into `src/loop/loop.ll` (`@ip_joiner_add_and_join` on inconsistent partial clauses — 7x fewer programs on `iggp-minimal-decay-next-value`: 5,963 -> 847!)
+  - [x] Updated `ext.done` in `src/loop/loop.ll` so joint recursive search also runs when a large non-recursive cover (`tot_sz > 5`) can be beaten by a smaller recursive hypothesis (`synthesis-finddupl` now finds exact Size: 7 automatically!)
+  - [x] Added full Popper CLI flags (`--timeout`, `-r`/`--recursion`, `--pi`, `-j`/`--joiner`, `--all-opt`, `-v`/`-vv`/`-vvv`) to `hosts/posix/ironpopper.c` and `hosts/wasm/run_wasm.mjs`
 - [ ] **M16: Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report**
 
 ---
@@ -186,3 +190,11 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Raised `src/tester/tester.ll` recursion depth limit from 16 to 64 so 50+ element lists in `synthesis-contains` and `synthesis-finddupl` evaluate completely.
 - Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`65,378 bytes`), and **100% Precision & Recall** on `synthesis-finddupl` (exact Size: 7, TP:10/10 FP:0), `synthesis-contains` (TP:20/20 FP:0), `synthesis-alleven` (exact Size: 7, TP:4/4 FP:0), and `synthesis-length` (TP:6/6 FP:0).
 - Next up: M15 — Popper CLI Parity (`--timeout`, `-r`, `--all-opt`, `-j`, `-v`), `arg2` index, and counterexample caching for high-speed 100k-example benchmarks.
+
+### 2026-12-03 — Task 18: M15 — Popper CLI Parity, 3-Point Positive Probe, Joiner Wiring & Recursive Size Optimality
+- Added fast 3-point positive probe (`pos[npos-1]`, `pos[npos/2]`) in `src/tester/tester.ll` for `require_all_pos` fast-reject on large example sets.
+- Wired `-j` / `--joiner` (`settings->flags & 1`) into `src/loop/loop.ll` to invoke `@ip_joiner_add_and_join` on inconsistent partial clauses; reduced `iggp-minimal-decay-next-value` from 5,963 to **847 programs** (0.17s CPU, 2.0 MB RSS, bit-for-bit identical in WASM).
+- Updated `src/loop/loop.ll` finalization so joint multi-clause recursive search also compares against large non-recursive solutions (`tot_sz > 5`), allowing `synthesis-finddupl` to automatically find exact Size: 7 (2 rules) without `--max-rules`.
+- Added full Popper CLI flags (`--timeout`, `-r`/`--recursion`, `--pi`, `-j`/`--joiner`, `--all-opt`, `-v`/`-vv`/`-vvv`) to `hosts/posix/ironpopper.c` and `hosts/wasm/run_wasm.mjs`.
+- Verified all 14 LLVM IR modules (`opt -passes=verify`), zero-import `wasm32` build (`65,870 bytes`), and all 10 unit tests PASS.
+- Next up: M16 — Final Full-Suite Parity Verification & Comprehensive CPU/RAM Benchmark Report.

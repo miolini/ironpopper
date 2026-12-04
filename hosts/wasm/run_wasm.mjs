@@ -4,13 +4,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const args = process.argv.slice(2);
-let noisy = 0;
+let noisy = 0, enableRec = 0, enablePi = 0, flags = 0;
 let maxVars = 0, maxBody = 0, maxRules = 0, timeoutSteps = 0;
 let dir = null;
 
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   if (a === '--noisy' || a === '-n') noisy = 1;
+  else if (a === '--recursion' || a === '-r') enableRec = 1;
+  else if (a === '--pi') enablePi = 1;
+  else if (a === '--joiner' || a === '-j') flags |= 1;
+  else if (a === '--all-opt') flags |= 2;
   else if (a === '--max-vars') maxVars = parseInt(args[++i], 10);
   else if (a === '--max-body') maxBody = parseInt(args[++i], 10);
   else if (a === '--max-rules') maxRules = parseInt(args[++i], 10);
@@ -49,12 +53,12 @@ dv.setInt32(setPtr + 0, maxVars, true);
 dv.setInt32(setPtr + 4, maxBody, true);
 dv.setInt32(setPtr + 8, maxRules, true);
 dv.setInt32(setPtr + 12, noisy, true);
-dv.setInt32(setPtr + 16, 0, true);
-dv.setInt32(setPtr + 20, 0, true);
+dv.setInt32(setPtr + 16, enableRec, true);
+dv.setInt32(setPtr + 20, enablePi, true);
 dv.setInt32(setPtr + 24, 0, true);
 dv.setInt32(setPtr + 28, timeoutSteps, true);
 dv.setInt32(setPtr + 32, 0, true);
-dv.setInt32(setPtr + 36, 0, true);
+dv.setInt32(setPtr + 36, flags, true);
 cursor = align16(cursor + 48);
 
 // IpResult (8 x i32 + 2 x i64 = 48 bytes)
