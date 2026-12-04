@@ -45,10 +45,10 @@ typedef struct {
     int32_t noisy;             // 0 = noiseless, 1 = noisy MDL
     int32_t enable_recursion;  // 0/1 (OR'd with bias.pl)
     int32_t enable_pi;         // 0/1 (OR'd with bias.pl)
-    int32_t max_literals;      // default 100
+    int32_t max_literals;      // 0 = unlimited (or max_literals(N) from bias.pl)
     int32_t timeout_steps;     // 0 = unlimited; deterministic step budget
     int32_t verbosity;         // 0 = quiet
-    int32_t flags;             // reserved bitflags
+    int32_t flags;             // bit0 = joiner (-j), bit1 = all_opt (--all-opt)
 } IpSettings;
 
 typedef struct {

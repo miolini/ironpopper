@@ -420,3 +420,8 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - Extended `src/parser/parser.ll` (`@ip_parse_bk`) to parse `findall(TemplateVar, pred(A0, ...), ListVar)` inside BK rule bodies (encoded as `pred_id = -(goal_pid + 1000)`).
 - Implemented `no_std` `findall/3` list collection & canonical Prolog list interning (`[v1,v2,...]` / `[]`) in `src/tester/tester.ll` (`sp.do.findall`).
 - Verified `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 96,426 B, 16/16 tests).
+
+### 2026-12-04 — Task 45: `float_findall` Regression Test (17 Tests), ABI/README Docs & 8-Target Verification
+- Added `float_findall` end-to-end test to `tests/unit/test_all.ll` (now **17/17 LLVM IR tests**), verifying `findall(Y, edge(X,Y), L)` and IEEE-754 float `is` multiplication + `>` comparison (`TP:2, FP:0, Size:4`).
+- Updated `docs/abi.md` (`%IpSettings.flags` & `max_literals`) and `README.md`.
+- Verified `make clean && make all test` + 5-target CPU/WASM/embedded cross-compilation (`arm64`, `x86_64`, zero-import `wasm32` 96,426 B, `riscv32`, `thumbv7em`) + 3-target MLIR GPU (`SPIR-V`, `NVPTX sm_80`, `AMDGPU gfx1100`) all PASS.

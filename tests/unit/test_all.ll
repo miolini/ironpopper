@@ -102,7 +102,12 @@ declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 @pi2_bk   = private unnamed_addr constant [52 x i8] c"mother(a,b).\0Afather(b,c).\0Amother(c,d).\0Afather(d,e).\0A"
 @pi2_bias = private unnamed_addr constant [97 x i8] c"max_vars(3).\0Amax_body(2).\0Ahead_pred(ggp,2).\0Abody_pred(mother,2).\0Abody_pred(father,2).\0Aenable_pi.\0A"
 
-@msg_pass = private unnamed_addr constant [172 x i8] c"test_all (100%% LLVM IR): PASS (16 tests: arena, bitset, PI, rec, robots, bk_rules, droplast, filter, noisy_rec, joiner, non_datalog, all_opt, prolog_bk, asp, magic, pi2)\0A\00"
+; Test 15: Float arithmetic/comparisons + findall/3 in BK rules
+@ff_exs  = private unnamed_addr constant [63 x i8]  c"pos(f(a,[x,y])).\0Apos(f(b,3.75)).\0Aneg(f(a,[x])).\0Aneg(f(b,2.5)).\0A"
+@ff_bk   = private unnamed_addr constant [122 x i8] c"edge(a,x).\0Aedge(a,y).\0Aval(b,2.5).\0Aall_e(X,L) :- findall(Y, edge(X,Y), L).\0Ascaled(X,Z) :- val(X,V), Z is V * 1.5, Z > 3.0.\0A"
+@ff_bias = private unnamed_addr constant [57 x i8]  c"head_pred(f,2).\0Abody_pred(all_e,2).\0Abody_pred(scaled,2).\0A"
+
+@msg_pass = private unnamed_addr constant [187 x i8] c"test_all (100%% LLVM IR): PASS (17 tests: arena, bitset, PI, rec, robots, bk_rules, droplast, filter, noisy_rec, joiner, non_datalog, all_opt, prolog_bk, asp, magic, pi2, float_findall)\0A\00"
 @msg_fail = private unnamed_addr constant [33 x i8] c"test_all (LLVM IR): FAIL at #%d\0A\00"
 
 define i32 @main() {
@@ -397,7 +402,25 @@ t.pi_lvl2:
   %pi2_a = and i1 %pi2_o1, %pi2_o2
   %pi2_b = and i1 %pi2_o3, %pi2_o4
   %pi2_ok = and i1 %pi2_a, %pi2_b
-  br i1 %pi2_ok, label %pass, label %fail.16
+  br i1 %pi2_ok, label %t.float_findall, label %fail.16
+
+  ; ---- 16. Test Float arithmetic/comparisons + findall/3 in BK rules (TP:2, FP:0, Size:4) ----
+t.float_findall:
+  call void @llvm.memset.p0.i64(ptr %set, i8 0, i64 40, i1 false)
+  call void @llvm.memset.p0.i64(ptr %res, i8 0, i64 48, i1 false)
+  %rc_ff = call i32 @ip_solve(ptr @ff_exs, i64 63, ptr @ff_bk, i64 122, ptr @ff_bias, i64 57,
+                              ptr %set, ptr %mem, i64 4194304, ptr %out, i64 65536, ptr %res)
+  %tp13 = load i32, ptr %p_tp1, align 4
+  %fp13 = load i32, ptr %p_fp1, align 4
+  %sz13 = load i32, ptr %p_sz1, align 4
+  %ff_o1 = icmp eq i32 %rc_ff, 0
+  %ff_o2 = icmp eq i32 %tp13, 2
+  %ff_o3 = icmp eq i32 %fp13, 0
+  %ff_o4 = icmp eq i32 %sz13, 4
+  %ff_a = and i1 %ff_o1, %ff_o2
+  %ff_b = and i1 %ff_o3, %ff_o4
+  %ff_ok = and i1 %ff_a, %ff_b
+  br i1 %ff_ok, label %pass, label %fail.17
 
 pass:
   %pp = call i32 (ptr, ...) @printf(ptr @msg_pass)
@@ -453,4 +476,7 @@ fail.15:
 fail.16:
   %pf16 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 16)
   ret i32 16
+fail.17:
+  %pf17 = call i32 (ptr, ...) @printf(ptr @msg_fail, i32 17)
+  ret i32 17
 }

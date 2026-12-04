@@ -144,7 +144,7 @@ IronPopper solves **all 51 / 51** examples from the upstream [Popper 5.0.0](http
 ### Advanced Popper & Prolog/ASP Capabilities (Beyond the 51 Benchmarks)
 
 - **Optional Bias & CLI Modes**: `non_datalog.`, `allow_singletons.`, `functional.`, `max_literals(N).`, and `--all-opt` (enumerates all tied optimal covers separated by `---`).
-- **Prolog BK Rule Extensions**: Ground constants & anonymous `_` variables, negation-as-failure (`\+`), green/red cut (`!`), unification/inequality (`=`, `\=`), comparisons (`<`, `>`, `=<`, `>=`), and `is` integer arithmetic (`+`, `-`, `*`, `//`, `mod`).
+- **Prolog BK Rule Extensions**: Ground constants & anonymous `_` variables, negation-as-failure (`\+`), green/red cut (`!`), `findall/3`, unification/inequality (`=`, `\=`), integer & IEEE-754 float comparisons (`<`, `>`, `=<`, `>=`), and `is` integer/float arithmetic (`+`, `-`, `*`, `/`, `//`, `mod`).
 - **Clingo ASP Integrity Constraints (`bias.pl`)**: Per-predicate cardinality limits (`:- #count{... : body_literal(C, P, A, Vars)} > K.`), pairwise mutual exclusion (`:- body_literal(C, P, _, _), body_literal(C, Q, _, _).`), and global predicate prohibition (`:- body_literal(_, P, _, _).`).
 - **Magic-Value Constant Learning & Multi-Level PI**: `magic_value(Pred, ArgIdx).`, `magic_value_type(T).`, `magic_value_all.`, and nested multi-level predicate invention (`inv1` + `inv2`).
 
