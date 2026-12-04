@@ -343,3 +343,13 @@ Porting [Popper](https://github.com/logic-and-learning-lab/Popper) (Inductive Lo
 - **Verified**:
   - `iggp-sokoban-goal` (`-j --max-body 10 --max-vars 6`): **100% Precision & 100% Recall** (`TP:1/1 TN:999/999 FP:0 Size:10`, 9-variable joined rule in 563 KB arena) — **15/16 upstream Popper IGGP games solved**.
   - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 72,555 B, SPIR-V, NVPTX `sm_80`, AMDGPU `gfx1100`, `test_all.ll`, `test_gpu.mlir`).
+
+### 2026-12-04 — Task 34: Noisy MDL Recursive Search (`noisy-dropk-20`) & 9/9 `noisy-*` Parity
+- **Noisy MDL Joint Recursive Search (`src/gen/rec_search.ll`, `src/loop/loop.ll`)**:
+  - Implemented `@ip_rec_joint_search_noisy` minimizing exact Popper MDL (`fn + fp + size`) over `{r, b}` recursive pairs when `--noisy` and `enable_recursion` are both active.
+  - Wired base (`nb <= 2`) and recursive (`nb in 2..4`) capture into `noisy.branch` in `src/loop/loop.ll` without pruning standalone recursive clauses.
+- **Verified 9/9 Upstream Popper `noisy-*` Benchmark Parity**:
+  - `noisy-dropk-20`: **exact `Size:7` Popper solution** (`Precision:0.83 Recall:0.88 TP:83 FN:11 TN:89 FP:17`, 394 programs, 1.27 MB arena).
+  - `noisy-wn18rr1`: `Precision:0.96 Recall:0.89 TP:824 FN:99 TN:887 FP:36 Size:18`.
+  - `noisy-wn18rr3`: `Precision:0.80 Recall:0.74 TP:846 FN:292 TN:924 FP:214 Size:22`.
+  - `make all test` PASS (14 `no_std` core `.ll` modules, zero-import `wasm32` 73,098 B).

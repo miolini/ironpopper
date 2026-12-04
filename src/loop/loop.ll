@@ -107,6 +107,7 @@ declare i32  @ip_rec_init(ptr, ptr)
 declare void @ip_rec_add_base(ptr, ptr)
 declare void @ip_rec_add_rec(ptr, ptr)
 declare i1   @ip_rec_joint_search(ptr, ptr, i32, i32, ptr, ptr, ptr)
+declare i1   @ip_rec_joint_search_noisy(ptr, ptr, i32, i32, ptr, ptr, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 @.str.inv1 = private unnamed_addr constant [4 x i8] c"inv1"
@@ -865,8 +866,37 @@ loop.done.comp:
   br label %loop.done
 
 noisy.branch:
+  ; When allow_rec != 0 in noisy mode, capture base (nb <= 2) and recursive (nb in 2..4)
+  ; candidates for noisy MDL joint search, and never prune standalone recursive clauses!
+  %ny_rec_on = icmp ne i32 %allow_rec, 0
+  br i1 %ny_rec_on, label %ny.rec.cap, label %ny.eval
+
+ny.rec.cap:
+  br i1 %is_rec, label %ny.cap.r, label %ny.cap.b
+
+ny.cap.r:
+  %ny_r_ge2 = icmp sge i32 %nb, 2
+  %ny_r_le4 = icmp sle i32 %nb, 4
+  %ny_r_ok = and i1 %ny_r_ge2, %ny_r_le4
+  br i1 %ny_r_ok, label %ny.do.cap.r, label %lff.next.keep
+
+ny.do.cap.r:
+  call void @ip_rec_add_rec(ptr %rec_state, ptr %cand_cl)
+  br label %lff.next.keep
+
+ny.cap.b:
+  %ny_b_le2 = icmp sle i32 %nb, 2
+  br i1 %ny_b_le2, label %ny.do.cap.b, label %ny.eval
+
+ny.do.cap.b:
+  call void @ip_rec_add_base(ptr %rec_state, ptr %cand_cl)
+  br label %ny.eval
+
+ny.eval:
   %too_few = icmp sle i32 %tp, %rsize
-  br i1 %too_few, label %ny.add.ng, label %ny.check.gain
+  %ny_no_rec = icmp eq i32 %allow_rec, 0
+  %ny_do_ng = and i1 %too_few, %ny_no_rec
+  br i1 %ny_do_ng, label %ny.add.ng, label %ny.check.gain
 
 ny.add.ng:
   %rc_ng2 = call i32 @ip_prune_add_nogood(ptr %prune, ptr %cand_cl)
@@ -906,6 +936,7 @@ done.solve.noisy:
   br label %done.extract
 
 done.extract:
+  %comb_mdl = phi i32 [ %mdl_fin, %done.solve.noisy ], [ %npos, %loop.done ]
   ; Extract best rules from combiner into %best_clauses[64]
   %best_clauses = alloca [64 x %IpClause], align 8
   %f_bnr = getelementptr inbounds %IpCombiner, ptr %comb, i32 0, i32 11
@@ -938,11 +969,29 @@ ext.step:
   br label %ext.loop
 
 ext.done:
-  ; If allow_rec != 0 (and not noisy), check if a recursive program solves the task
-  ; (when combiner didn't find a complete cover, or when a smaller recursive solution beats tot_sz).
+  ; If allow_rec != 0, check if a recursive program solves (noiseless) or beats MDL (noisy).
   %comb_btp_end = load i32, ptr %p_comb_btp, align 4
   %no_comb_sol = icmp slt i32 %comb_btp_end, %npos
   %rec_was_on = icmp ne i32 %allow_rec, 0
+  %try_ny_rec = and i1 %rec_was_on, %noisy
+  br i1 %try_ny_rec, label %run.joint.noisy, label %ext.done.nl
+
+run.joint.noisy:
+  %ny_rec_tmp = alloca [64 x %IpClause], align 8
+  %ny_j_nr = alloca i32, align 4
+  %ny_j_sz = alloca i32, align 4
+  %ny_j_ok = call i1 @ip_rec_joint_search_noisy(ptr %kb, ptr %rec_state, i32 %npos, i32 %comb_mdl, ptr %ny_rec_tmp, ptr %ny_j_nr, ptr %ny_j_sz)
+  br i1 %ny_j_ok, label %ny.joint.won, label %chk.pi
+
+ny.joint.won:
+  %ny_j_nr_v = load i32, ptr %ny_j_nr, align 4
+  %ny_j_sz_v = load i32, ptr %ny_j_sz, align 4
+  %ny_j_nr64 = zext i32 %ny_j_nr_v to i64
+  %ny_j_bytes = mul i64 %cl_sz, %ny_j_nr64
+  call void @llvm.memcpy.p0.p0.i64(ptr %best_clauses, ptr %ny_rec_tmp, i64 %ny_j_bytes, i1 false)
+  br label %chk.pi
+
+ext.done.nl:
   %not_noisy_fin = xor i1 %noisy, true
   %comb_large = icmp sgt i32 %tot_sz, 7
   %want_rec_fin = or i1 %no_comb_sol, %comb_large
@@ -1078,8 +1127,8 @@ rp.sz.step:
   br label %rp.sz.loop
 
 chk.pi:
-  %cur_bnr = phi i32 [ %bnr, %ext.done ], [ %cur_n, %rp.sz.loop ], [ %j_nr_v, %joint.won ], [ %bnr, %joint.check ], [ %bnr, %joint.fallback ]
-  %cur_tot_sz = phi i32 [ %tot_sz, %ext.done ], [ %rsz_acc, %rp.sz.loop ], [ %j_sz_v, %joint.won ], [ %tot_sz, %joint.check ], [ %tot_sz, %joint.fallback ]
+  %cur_bnr = phi i32 [ %bnr, %ext.done.nl ], [ %bnr, %run.joint.noisy ], [ %ny_j_nr_v, %ny.joint.won ], [ %cur_n, %rp.sz.loop ], [ %j_nr_v, %joint.won ], [ %bnr, %joint.check ], [ %bnr, %joint.fallback ]
+  %cur_tot_sz = phi i32 [ %tot_sz, %ext.done.nl ], [ %tot_sz, %run.joint.noisy ], [ %ny_j_sz_v, %ny.joint.won ], [ %rsz_acc, %rp.sz.loop ], [ %j_sz_v, %joint.won ], [ %tot_sz, %joint.check ], [ %tot_sz, %joint.fallback ]
   ; Check if PI compression improves program size when allow_pi == 1
   ; Specifically, if two binary body predicates p1, p2 can be factored into inv1(A,B) :- p1(A,B); inv1(A,B) :- p2(A,B)
   ; and head(V0,V1) :- inv1(V0,V2), inv1(V2,V1) covers all positives with 0 negatives and size 7 < cur_tot_sz!

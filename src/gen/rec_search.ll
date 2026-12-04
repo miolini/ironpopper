@@ -654,3 +654,101 @@ ret.true:
 ret.false:
   ret i1 false
 }
+
+; Noisy MDL Joint Recursive Search (supports --noisy + enable_recursion, e.g. noisy-dropk-20):
+; Searches pairs {r, b} minimizing MDL = fn + fp + calc_total_size(pair, 2).
+; Adopts best pair strictly beating %best_mdl_in.
+; Returns true iff a strictly better MDL recursive solution was found.
+define i1 @ip_rec_joint_search_noisy(
+    ptr %kb, ptr %rs, i32 %npos, i32 %best_mdl_in,
+    ptr %out_clauses, ptr %out_nrules, ptr %out_size) {
+entry:
+  %f_nb = getelementptr inbounds %IpRecState, ptr %rs, i32 0, i32 1
+  %f_nr = getelementptr inbounds %IpRecState, ptr %rs, i32 0, i32 4
+  %nb_cnt = load i32, ptr %f_nb, align 4
+  %nr_cnt = load i32, ptr %f_nr, align 4
+  %ok1 = icmp sgt i32 %nb_cnt, 0
+  %ok2 = icmp sgt i32 %nr_cnt, 0
+  %ok = and i1 %ok1, %ok2
+  br i1 %ok, label %init, label %ret.false
+
+init:
+  %f_bases = getelementptr inbounds %IpRecState, ptr %rs, i32 0, i32 0
+  %f_recs = getelementptr inbounds %IpRecState, ptr %rs, i32 0, i32 3
+  %bases = load ptr, ptr %f_bases, align 8
+  %recs = load ptr, ptr %f_recs, align 8
+  %cl_sz_p = getelementptr %IpClause, ptr null, i32 1
+  %cl_sz = ptrtoint ptr %cl_sz_p to i64
+  %pair = alloca [2 x %IpClause], align 8
+  %prog = alloca %IpProgram, align 8
+  %tres = alloca %IpTestResult, align 8
+  %p_tpbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 6
+  %p_tnbs = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 7
+  store ptr null, ptr %p_tpbs, align 8
+  store ptr null, ptr %p_tnbs, align 8
+  %pp0 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 0
+  %pp1 = getelementptr inbounds %IpProgram, ptr %prog, i32 0, i32 1
+  store ptr %pair, ptr %pp0, align 8
+  store i32 2, ptr %pp1, align 4
+  br label %r.loop
+
+r.loop:
+  %ri = phi i32 [ 0, %init ], [ %ri.next, %r.step ]
+  %found = phi i1 [ false, %init ], [ %b_found, %r.step ]
+  %best_mdl = phi i32 [ %best_mdl_in, %init ], [ %b_mdl, %r.step ]
+  %rmore = icmp slt i32 %ri, %nr_cnt
+  br i1 %rmore, label %r.body, label %done
+
+r.body:
+  %rc = getelementptr inbounds %IpClause, ptr %recs, i32 %ri
+  call void @llvm.memcpy.p0.p0.i64(ptr %pair, ptr %rc, i64 %cl_sz, i1 false)
+  br label %b.loop
+
+b.loop:
+  %bi = phi i32 [ 0, %r.body ], [ %bi.next, %b.step ]
+  %b_found = phi i1 [ %found, %r.body ], [ %b_found.next, %b.step ]
+  %b_mdl = phi i32 [ %best_mdl, %r.body ], [ %b_mdl.next, %b.step ]
+  %bmore = icmp slt i32 %bi, %nb_cnt
+  br i1 %bmore, label %b.test, label %r.step
+
+b.test:
+  %bc = getelementptr inbounds %IpClause, ptr %bases, i32 %bi
+  %pair1 = getelementptr inbounds [2 x %IpClause], ptr %pair, i32 0, i32 1
+  call void @llvm.memcpy.p0.p0.i64(ptr %pair1, ptr %bc, i64 %cl_sz, i1 false)
+  call void @ip_tester_test_prog(ptr %kb, ptr %prog, ptr %tres, i1 false)
+  %ptp = load i32, ptr %tres, align 4
+  %p_pfp = getelementptr inbounds %IpTestResult, ptr %tres, i32 0, i32 3
+  %pfp = load i32, ptr %p_pfp, align 4
+  %pfn = sub i32 %npos, %ptp
+  %psz = call i32 @calc_total_size(ptr %pair, i32 2)
+  %err = add i32 %pfn, %pfp
+  %mdl = add i32 %err, %psz
+  %better = icmp slt i32 %mdl, %b_mdl
+  br i1 %better, label %b.save, label %b.skip
+
+b.save:
+  %pbytes = mul i64 %cl_sz, 2
+  call void @llvm.memcpy.p0.p0.i64(ptr %out_clauses, ptr %pair, i64 %pbytes, i1 false)
+  store i32 2, ptr %out_nrules, align 4
+  store i32 %psz, ptr %out_size, align 4
+  br label %b.step
+
+b.skip:
+  br label %b.step
+
+b.step:
+  %b_found.next = phi i1 [ true, %b.save ], [ %b_found, %b.skip ]
+  %b_mdl.next = phi i32 [ %mdl, %b.save ], [ %b_mdl, %b.skip ]
+  %bi.next = add i32 %bi, 1
+  br label %b.loop
+
+r.step:
+  %ri.next = add i32 %ri, 1
+  br label %r.loop
+
+done:
+  ret i1 %found
+
+ret.false:
+  ret i1 false
+}
